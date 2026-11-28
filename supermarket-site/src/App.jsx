@@ -1,20 +1,25 @@
-import {useEffect,useState} from 'react'
+import {useCallback,useEffect,useRef,useState} from 'react'
 import {createClient} from '@supabase/supabase-js'
-import * as XLSX from 'xlsx'
-import logo from './assets/logo.png'
+import logo from './assets/logo.webp'
 const sb=createClient(import.meta.env.VITE_SUPABASE_URL,import.meta.env.VITE_SUPABASE_ANON_KEY)
 const WA=import.meta.env.VITE_WHATSAPP_NUMBER||'817086901215'
+const BRAND='Banana Leaf'
+// Fill these in to show them on the Contact page (empty ones are hidden)
+const CONTACT={address:'Shizuoka, Japan',email:'',hours:'',instagram:'',facebook:''}
 const yen=n=>new Intl.NumberFormat('ja-JP',{style:'currency',currency:'JPY'}).format(n)
 const unit=p=>Math.max(0,Math.round(p.price-(p.discount||0)))
 const calc=it=>{let sub=0,tax=0;it.forEach(i=>{const l=unit(i)*i.qty;sub+=l;tax+=Math.round(l*i.tax/100)});return{sub,tax,total:sub+tax}}
 const orderNo=o=>'SO-'+new Date(o.created_at).getFullYear()+'-'+String(o.id).padStart(4,'0')
 const catKind=n=>{const s=String(n||'').trim().toLowerCase();return /^offers?$/.test(s)?'offers':/^vegetables?$/.test(s)?'veg':''}
 const catRank=c=>({offers:0,veg:1}[catKind(c.name)]??2)
+const catIcon=n=>{const k=catKind(n);if(k==='offers')return '🔥';if(k==='veg')return '🥬';const s=String(n).toLowerCase()
+ return /rice|flour|grain|dhal|lentil/.test(s)?'🌾':/spice|curry|masala/.test(s)?'🌶️':/fish|meat|chicken|seafood/.test(s)?'🐟':/drink|tea|coffee|beverage/.test(s)?'🍵':/snack|biscuit|sweet/.test(s)?'🍪':/fruit/.test(s)?'🍌':/oil|sauce/.test(s)?'🫙':'🛒'}
 const isToday=d=>{const a=new Date(d),b=new Date();return a.toDateString()===b.toDateString()}
+const lazyXLSX=()=>import('xlsx')
 
 function buildWaMessage(o,no){
  const lines=o.items.map((i,n)=>`${n+1}. ${i.name}  x${i.qty}  @ ${yen(i.price)} = ${yen(i.price*i.qty)}`).join('\n')
- return `NEW ORDER ${no} - Sena Kade\n\n`+
+ return `NEW ORDER ${no} - ${BRAND}\n\n`+
   `Items:\n${lines}\n\n`+
   `Subtotal: ${yen(o.subtotal)}\nTax: ${yen(o.tax)}\nTotal: ${yen(o.total)}\n\n`+
   `Customer: ${o.customer_name}\nMobile: ${o.phone}\n`+
@@ -25,110 +30,303 @@ function buildWaMessage(o,no){
 
 const blankForm={name:'',phone:'',address:'',delivery_date:'',delivery_time:'',postal1:'',postal2:'',note:''}
 const TIME_SLOTS=['9-12','12-14','14-16','16-18','18-20','19-11']
+const PAGE=24
 
-function Shop(){
- const [cats,setCats]=useState([]),[prods,setProds]=useState([]),[cat,setCat]=useState(null),[q,setQ]=useState('')
- const [cart,setCart]=useState(()=>{try{return JSON.parse(localStorage.cart)||[]}catch{return[]}})
- const [open,setOpen]=useState(false),[f,setF]=useState(blankForm),[busy,setBusy]=useState(false)
- const [showTop,setShowTop]=useState(false)
- useEffect(()=>{sb.from('categories').select('*').order('name').then(r=>setCats(r.data||[]));sb.from('products').select('*').order('name').then(r=>setProds(r.data||[]))},[])
- useEffect(()=>{localStorage.cart=JSON.stringify(cart)},[cart])
- useEffect(()=>{const f=()=>setShowTop(window.scrollY>400);addEventListener('scroll',f);return()=>removeEventListener('scroll',f)},[])
- const newArrivals=prods.filter(p=>p.new_arrival)
- const shown=cat==='new'?newArrivals.filter(p=>p.name.toLowerCase().includes(q.toLowerCase())):
-  prods.filter(p=>(!cat||p.category_id===cat)&&p.name.toLowerCase().includes(q.toLowerCase()))
- const add=(p,n=1)=>setCart(c=>c.find(i=>i.id===p.id)?c.map(i=>i.id===p.id?{...i,qty:i.qty+n}:i):[...c,{...p,qty:n}])
- const chg=(id,n)=>setCart(c=>c.map(i=>i.id===id?{...i,qty:i.qty+n}:i).filter(i=>i.qty>0))
- const t=calc(cart)
+/* ---------- data: cached + retry ---------- */
+function useCatalog(enabled){
+ const [data,setData]=useState(()=>{try{return JSON.parse(localStorage.catalog_v1)}catch{return null}})
+ const [st,setSt]=useState({loading:true,error:''})
+ const load=useCallback(async()=>{
+  setSt(s=>({...s,loading:true,error:''}))
+  try{
+   const [c,p]=await Promise.all([sb.from('categories').select('*').order('name'),sb.from('products').select('*').order('name')])
+   if(c.error||p.error)throw new Error((c.error||p.error).message)
+   const d={cats:c.data||[],prods:p.data||[]}
+   setData(d);try{localStorage.catalog_v1=JSON.stringify(d)}catch{}
+   setSt({loading:false,error:''})
+  }catch(e){setSt({loading:false,error:e.message||'Network problem'})}
+ },[])
+ useEffect(()=>{if(enabled)load()},[enabled,load])
+ return {cats:data?.cats||[],prods:data?.prods||[],ready:!!data,loading:st.loading,error:st.error,reload:load}
+}
+
+/* ---------- routing ---------- */
+function parseRoute(h){
+ const p=h.replace(/^#\/?/,'').split('/')
+ if(p[0]==='store')return {page:'store',cat:p[1]||null}
+ if(p[0]==='contact')return {page:'contact'}
+ return {page:'home'}
+}
+
+/* ---------- shared bits ---------- */
+function Header({page,count,openCart}){
+ return <header className="site-header"><div className="wrap">
+  <a className="brand" href="#/"><img src={logo} alt="" width="46" height="46"/><span><b>{BRAND}</b><small>කෙසෙල් කොළේ · Shizuoka</small></span></a>
+  <nav className="nav" aria-label="Main">
+   <a href="#/" className={page==='home'?'on':''}>Home</a>
+   <a href="#/store" className={page==='store'?'on':''}>Store</a>
+   <a href="#/contact" className={page==='contact'?'on':''}>Contact us</a>
+  </nav>
+  <button className="cart-btn" onClick={openCart} aria-label={`Open basket, ${count} items`}>
+   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.7 13.4a2 2 0 0 0 2 1.6h9.7a2 2 0 0 0 2-1.6L23 6H6"/></svg>
+   <span className="t">Basket</span><span className="n">{count}</span></button>
+ </div></header>}
+
+function Guarantee(){return <div className="guarantee">ඔබ මිලදී ගන්නා භාණ්ඩ නිසි ගුණාත්මකභාවයෙන් නොතිබුණහොත් නැවත ඔබට මුදල් ගෙවනු ලැබේ.</div>}
+
+function Footer(){
+ return <footer className="site-footer"><div className="wrap">
+  <div><b>{BRAND}</b><small>කෙසෙල් කොළේ · バナナリーフ</small><small>Sri Lankan groceries, Shizuoka, Japan</small></div>
+  <div><a href="#/">Home</a><a href="#/store">Store</a><a href="#/contact">Contact us</a></div>
+  <div><a href={`https://wa.me/${WA}`} target="_blank" rel="noopener">WhatsApp us</a><small>© {new Date().getFullYear()} {BRAND}</small></div>
+ </div></footer>}
+
+function Skeletons({n=8}){return <div className="grid">{Array.from({length:n},(_,i)=><div key={i} className="skel card-s"/>)}</div>}
+
+function Problem({error,retry}){
+ return <div className="state"><h3>We couldn't load the items</h3>
+  <p>{/fetch|network|failed/i.test(error)?'Please check your internet connection and try again.':error}</p>
+  <div className="actions"><button onClick={retry}>Try again</button><a className="btn light" style={{padding:'10px 20px'}} href={`https://wa.me/${WA}`} target="_blank" rel="noopener">Order on WhatsApp</a></div></div>}
+
+/* ---------- product card ---------- */
+function ProductCard({p,add,qtyInCart}){
+ const [sel,setSel]=useState(0),[ok,setOk]=useState(false),[bad,setBad]=useState(false)
+ const maxSel=Math.max(0,p.stock-qtyInCart)
+ const out=!p.available||p.stock<1
+ return <div className="card">
+  {p.discount>0&&<span className="badge">-{yen(p.discount)}</span>}
+  {p.new_arrival&&<span className="badge new">NEW</span>}
+  {p.image_url&&!bad?<div className="im"><img className={ok?'ok':''} src={p.image_url} alt={p.name} loading="lazy" decoding="async" width="300" height="300" onLoad={()=>setOk(true)} onError={()=>setBad(true)}/></div>:<div className="im ph" aria-hidden="true">🍃</div>}
+  <div className="nm">{p.name}</div>
+  <div>{p.discount>0&&<span className="old">{yen(p.price)} </span>}<span className="price">{yen(unit(p))}</span></div>
+  <small>Tax {p.tax}% extra{qtyInCart>0?` • ${qtyInCart} in basket`:''}</small>
+  {out?<button className="add" disabled>Sold out</button>:<>
+   <div className="stepper">
+    <button className="alt" aria-label="Less" onClick={()=>setSel(n=>Math.max(0,n-1))} disabled={sel<=0}>−</button>
+    <b>{sel}</b>
+    <button className="alt" aria-label="More" onClick={()=>setSel(n=>Math.min(maxSel,n+1))} disabled={sel>=maxSel}>+</button>
+   </div>
+   <button className="add" disabled={maxSel<1||sel<1} onClick={()=>{add(p,sel);setSel(0)}}>{maxSel<1?'Max in basket':'Add to basket'}</button>
+  </>}
+ </div>}
+
+/* ---------- Home ---------- */
+function Home({cat}){
+ const {cats,prods,ready,loading,error,reload}=cat
+ const sorted=[...cats].sort((a,b)=>catRank(a)-catRank(b)||a.name.localeCompare(b.name))
+ const countOf=id=>prods.filter(p=>p.category_id===id).length
+ const news=prods.filter(p=>p.new_arrival).slice(0,4)
+ return <>
+  <section className="hero"><div className="wrap">
+   <div>
+    <span className="eyebrow">🍃 Sri Lankan groceries · Shizuoka, Japan</span>
+    <h1>Fresh taste of home, <em>delivered</em> to your door.</h1>
+    <p>Rice, spices, vegetables and everyday essentials from Sri Lanka. Choose your items, pick a delivery time and confirm on WhatsApp — simple.</p>
+    <div className="cta"><a className="btn" href="#/store">Shop now →</a><a className="btn light" href="#/contact">Contact us</a></div>
+   </div>
+   <div className="art"><img src={logo} alt={`${BRAND} logo`} width="360" height="360" fetchpriority="high"/></div>
+  </div></section>
+  <Guarantee/>
+
+  <section className="sec"><div className="wrap">
+   <div className="sec-head"><div><h2>Shop by category</h2><p>Find what you need in a tap.</p></div><a href="#/store">View all items →</a></div>
+   {error&&!ready?<Problem error={error} retry={reload}/>:
+    !ready&&loading?<div className="cat-tiles">{Array.from({length:6},(_,i)=><div key={i} className="skel" style={{height:112}}/>)}</div>:
+    <div className="cat-tiles">
+     <a className="tile" href="#/store"><span className="ic">🛍️</span>All items<small>{prods.length} products</small></a>
+     {sorted.map(c=>{const k=catKind(c.name);return <a key={c.id} className={'tile '+k} href={'#/store/'+c.id}><span className="ic">{catIcon(c.name)}</span>{c.name}<small>{countOf(c.id)} items</small></a>})}
+    </div>}
+  </div></section>
+
+  {news.length>0&&<section className="sec alt"><div className="wrap">
+   <div className="sec-head"><div><h2>New arrivals</h2><p>Just landed on our shelves.</p></div><a href="#/store/new">See all →</a></div>
+   <div className="grid">{news.map(p=><a key={p.id} href="#/store/new" style={{textDecoration:'none',color:'inherit'}} className="card">
+    {p.new_arrival&&<span className="badge new">NEW</span>}
+    {p.image_url?<div className="im"><img className="ok" src={p.image_url} alt={p.name} loading="lazy" decoding="async" width="300" height="300"/></div>:<div className="im ph">🍃</div>}
+    <div className="nm">{p.name}</div><span className="price">{yen(unit(p))}</span></a>)}</div>
+  </div></section>}
+
+  <section className="sec"><div className="wrap">
+   <div className="sec-head"><div><h2>Why Banana Leaf?</h2></div></div>
+   <div className="feat">
+    <div><span className="ic">🌿</span><h3>Fresh & authentic</h3><p>Real Sri Lankan products, picked with care for quality.</p></div>
+    <div><span className="ic">🚚</span><h3>Home delivery</h3><p>Choose your own date and time slot — we bring it to you.</p></div>
+    <div><span className="ic">💬</span><h3>Order on WhatsApp</h3><p>Confirm your basket in a message. No account, no hassle.</p></div>
+    <div><span className="ic">✅</span><h3>Quality guarantee</h3><p>Not happy with the quality? You get your money back.</p></div>
+   </div>
+  </div></section>
+
+  <section className="sec alt"><div className="wrap">
+   <div className="sec-head"><div><h2>How to order</h2></div></div>
+   <div className="steps">
+    <div><h3>Pick your items</h3><p>Browse the store and add what you need to the basket.</p></div>
+    <div><h3>Enter delivery details</h3><p>Address, postal code, date and time slot.</p></div>
+    <div><h3>Confirm on WhatsApp</h3><p>Your order is sent to us on WhatsApp instantly.</p></div>
+    <div><h3>Receive at home</h3><p>We deliver in your chosen time slot.</p></div>
+   </div>
+  </div></section>
+
+  <section className="sec"><div className="wrap"><div className="cta-band">
+   <div><h2>Ready to fill your basket?</h2><p>Open the store and start shopping.</p></div>
+   <a className="btn light" href="#/store">Go to store →</a></div></div></section>
+ </>}
+
+/* ---------- Store ---------- */
+function Store({cat,cart,add,route}){
+ const {cats,prods,ready,loading,error,reload}=cat
+ const [q,setQ]=useState(''),[limit,setLimit]=useState(PAGE)
+ const sel=route.cat==='new'?'new':route.cat?Number(route.cat):null
+ const sorted=[...cats].sort((a,b)=>catRank(a)-catRank(b)||a.name.localeCompare(b.name))
+ const news=prods.filter(p=>p.new_arrival)
+ const ql=q.trim().toLowerCase()
+ const base=sel==='new'?news:prods.filter(p=>!sel||p.category_id===sel)
+ const shown=base.filter(p=>!ql||p.name.toLowerCase().includes(ql))
+ useEffect(()=>{setLimit(PAGE)},[sel,q])
+ const sentinel=useRef(null)
+ useEffect(()=>{
+  const el=sentinel.current;if(!el||!('IntersectionObserver' in window))return
+  const io=new IntersectionObserver(es=>{if(es[0].isIntersecting)setLimit(l=>l+PAGE)},{rootMargin:'600px'})
+  io.observe(el);return()=>io.disconnect()
+ },[shown.length,limit])
+ const inCart=id=>(cart.find(i=>i.id===id)||{}).qty||0
+ const cur=typeof sel==='number'?cats.find(c=>c.id===sel):null,k=cur&&catKind(cur.name)
+ const go=v=>{location.hash=v==null?'#/store':'#/store/'+v;setQ('')}
+ const title=sel==='new'?'New arrivals':cur?cur.name:'All items'
+ return <div className="wrap">
+  <div className="page-head"><h1>Store</h1><p>Choose a category or search for an item.</p></div>
+  <div className="store">
+   <aside className="side" aria-label="Categories">
+    <button className={!sel?'on':''} onClick={()=>go(null)}>All items</button>
+    {news.length>0&&<button className={sel==='new'?'on':''} onClick={()=>go('new')}>New arrivals</button>}
+    {sorted.map(c=>{const kk=catKind(c.name);return <button key={c.id} className={(sel===c.id?'on ':'')+(kk?'hot '+kk:'')} onClick={()=>go(c.id)}>{c.name}{kk==='offers'&&<span className="tag">HOT</span>}{kk==='veg'&&<span className="tag">FRESH</span>}</button>})}
+   </aside>
+   <section>
+    <div className="search"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+     <input type="search" placeholder="Search items..." value={q} onChange={e=>setQ(e.target.value)} aria-label="Search items"/></div>
+    {k&&<div className={'cat-banner '+k}>{cur.name}</div>}
+    {error&&!ready?<Problem error={error} retry={reload}/>:
+     !ready?<Skeletons/>:<>
+      {error&&<div className="err" style={{marginBottom:12}}>Showing saved items — couldn't refresh. <a href="#/store" onClick={e=>{e.preventDefault();reload()}}>Retry</a></div>}
+      {!k&&<div className="sub">{title} <span style={{color:'var(--muted)',fontWeight:500,fontSize:13}}>({shown.length})</span></div>}
+      {!shown.length?<div className="state"><h3>Nothing found</h3><p>{ql?'Try a different word.':'No items in this category yet.'}</p></div>:
+       <div className="grid">{shown.slice(0,limit).map(p=><ProductCard key={p.id} p={p} add={add} qtyInCart={inCart(p.id)}/>)}</div>}
+      {shown.length>limit&&<><div ref={sentinel} className="more"/><p style={{textAlign:'center'}}><button className="alt" onClick={()=>setLimit(l=>l+PAGE)}>Show more</button></p></>}
+     </>}
+   </section>
+  </div></div>}
+
+/* ---------- Contact ---------- */
+function Contact(){
+ const [n,setN]=useState(''),[m,setM]=useState(''),[e,setE]=useState('')
+ const send=()=>{if(!m.trim())return setE('Please write your message.');setE('')
+  const text=`Hello ${BRAND}!\n${m.trim()}${n.trim()?`\n\n- ${n.trim()}`:''}`
+  window.open(`https://wa.me/${WA}?text=${encodeURIComponent(text)}`,'_blank','noopener')}
+ const rows=[['💬','WhatsApp',<a href={`https://wa.me/${WA}`} target="_blank" rel="noopener">+{WA}</a>],
+  CONTACT.address&&['📍','Address',<b>{CONTACT.address}</b>],
+  CONTACT.hours&&['🕘','Opening hours',<b>{CONTACT.hours}</b>],
+  CONTACT.email&&['✉️','Email',<a href={'mailto:'+CONTACT.email}>{CONTACT.email}</a>],
+  CONTACT.instagram&&['📷','Instagram',<a href={CONTACT.instagram} target="_blank" rel="noopener">Follow us</a>],
+  CONTACT.facebook&&['👍','Facebook',<a href={CONTACT.facebook} target="_blank" rel="noopener">Visit our page</a>]].filter(Boolean)
+ return <div className="wrap">
+  <div className="page-head"><h1>Contact us</h1><p>Questions about an order or a product? We're happy to help.</p></div>
+  <div className="contact">
+   <div className="panel"><h2>Get in touch</h2>
+    {rows.map(([ic,l,v])=><div className="info" key={l}><span className="ic">{ic}</span><div><small>{l}</small>{v}</div></div>)}
+    <div style={{marginTop:16}}><a className="btn wa" href={`https://wa.me/${WA}`} target="_blank" rel="noopener">Chat on WhatsApp</a></div></div>
+   <div className="panel"><h2>Send us a message</h2>
+    <label className="lbl" htmlFor="cn">Your name</label><input id="cn" style={{width:'100%'}} value={n} onChange={x=>setN(x.target.value)} placeholder="Name (optional)"/>
+    <label className="lbl" htmlFor="cm">Message</label><textarea id="cm" rows={5} style={{width:'100%'}} value={m} onChange={x=>setM(x.target.value)} placeholder="How can we help?"/>
+    {e&&<div className="err" style={{marginTop:10}}>{e}</div>}
+    <div style={{marginTop:14}}><button className="lg" onClick={send}>Send via WhatsApp</button></div>
+    <small style={{display:'block',marginTop:10,color:'var(--muted)'}}>This opens WhatsApp with your message ready to send.</small></div>
+  </div></div>}
+
+/* ---------- Basket drawer ---------- */
+function Basket({cart,setCart,chg,onClose}){
+ const [f,setF]=useState(blankForm),[busy,setBusy]=useState(false),[err,setErr]=useState(''),[done,setDone]=useState(null)
+ const t=calc(cart),set=k=>e=>setF(x=>({...x,[k]:e.target.value}))
+ useEffect(()=>{const k=e=>e.key==='Escape'&&onClose();addEventListener('keydown',k);document.body.style.overflow='hidden';return()=>{removeEventListener('keydown',k);document.body.style.overflow=''}},[onClose])
  async function confirm(){
-  if(!f.name||!f.phone)return alert('Name and mobile number are required')
-  if(!/^\d{3}$/.test(f.postal1)||!/^\d{4}$/.test(f.postal2))return alert('Please enter a valid postal code (3 digits + 4 digits)')
-  if(!f.delivery_date)return alert('Please choose a delivery date')
-  if(!f.delivery_time)return alert('Please choose a delivery time slot')
+  setErr('')
+  if(!f.name.trim()||!f.phone.trim())return setErr('Name and mobile number are required')
+  if(!/^\d{3}$/.test(f.postal1)||!/^\d{4}$/.test(f.postal2))return setErr('Please enter a valid postal code (3 digits + 4 digits)')
+  if(!f.address.trim())return setErr('Please enter your delivery address')
+  if(!f.delivery_date)return setErr('Please choose a delivery date')
+  if(!f.delivery_time)return setErr('Please choose a delivery time slot')
   // iOS Safari: open the window synchronously inside the click, BEFORE any await
   const wa=window.open('','_blank')
   if(wa)wa.document.write('<p style="font-family:sans-serif;text-align:center;margin-top:40vh">Placing your order...</p>')
   setBusy(true)
-  const postal=`${f.postal1}-${f.postal2}`
-  const {data,error}=await sb.rpc('place_order',{p_name:f.name,p_phone:f.phone,p_address:f.address,
-   p_items:cart.map(i=>({name:i.name,price:unit(i),tax:i.tax,qty:i.qty})),p_sub:t.sub,p_tax:t.tax,p_total:t.total,
-   p_delivery_date:f.delivery_date,p_delivery_time:f.delivery_time,p_postal_code:postal,p_note:f.note})
-  setBusy(false)
-  if(error){if(wa)wa.close();return alert(error.message)}
-  const no=orderNo(data)
-  const url=`https://wa.me/${WA}?text=${encodeURIComponent(buildWaMessage(data,no))}`
-  setCart([]);setOpen(false);setF(blankForm)
-  if(wa)wa.location.href=url
-  else window.location.href=url}
+  try{
+   const {data,error}=await sb.rpc('place_order',{p_name:f.name,p_phone:f.phone,p_address:f.address,
+    p_items:cart.map(i=>({name:i.name,price:unit(i),tax:i.tax,qty:i.qty})),p_sub:t.sub,p_tax:t.tax,p_total:t.total,
+    p_delivery_date:f.delivery_date,p_delivery_time:f.delivery_time,p_postal_code:`${f.postal1}-${f.postal2}`,p_note:f.note})
+   if(error)throw error
+   const no=orderNo(data)
+   const url=`https://wa.me/${WA}?text=${encodeURIComponent(buildWaMessage(data,no))}`
+   setCart([]);setF(blankForm);setDone({no,url})
+   if(wa)wa.location.href=url;else window.location.href=url
+  }catch(e){if(wa)wa.close();setErr((e&&e.message)||'Could not place the order. Please check your connection and try again.')}
+  finally{setBusy(false)}}
+ return <><div className="overlay" onClick={onClose}/>
+  <aside className="drawer" role="dialog" aria-modal="true" aria-label="Your basket">
+   <div className="dh"><h3>Your basket</h3><button className="alt" onClick={onClose}>Close</button></div>
+   <div className="db">
+    {done?<div className="ok-box"><div className="tick">✓</div><h3>Order {done.no} placed!</h3>
+      <p style={{color:'var(--muted)'}}>WhatsApp should open with your order. If it didn't, tap below to send it.</p>
+      <a className="btn wa" href={done.url} target="_blank" rel="noopener">Send on WhatsApp</a>
+      <p><button className="alt" onClick={onClose}>Continue shopping</button></p></div>
+    :!cart.length?<div className="empty"><div style={{fontSize:40}}>🧺</div><p>Your basket is empty.</p><a className="btn" href="#/store" onClick={onClose}>Browse the store</a></div>
+    :<>
+     {cart.map(i=><div className="ci" key={i.id}><span><b style={{fontSize:14}}>{i.name}</b><br/><small>{yen(unit(i))} × {i.qty}</small></span>
+      <span className="stepper"><button className="alt" aria-label="Less" onClick={()=>chg(i.id,-1)}>−</button><b>{i.qty}</b><button className="alt" aria-label="More" onClick={()=>chg(i.id,1)} disabled={i.qty>=i.stock}>+</button></span></div>)}
+     <div className="tot"><div className="row"><span>Subtotal</span><span>{yen(t.sub)}</span></div><div className="row"><span>Tax</span><span>{yen(t.tax)}</span></div>
+      <div className="row"><b>Total</b><b style={{fontSize:18,color:'var(--g-dark)'}}>{yen(t.total)}</b></div></div>
+     <div className="form">
+      <input placeholder="Customer name" autoComplete="name" value={f.name} onChange={set('name')}/>
+      <input placeholder="Mobile number" inputMode="tel" autoComplete="tel" value={f.phone} onChange={set('phone')}/>
+      <div><small style={{fontWeight:600,color:'var(--g-dark)'}}>Postal code</small>
+       <div className="row" style={{margin:0,justifyContent:'flex-start',gap:6}}>
+        <input inputMode="numeric" maxLength={3} placeholder="123" value={f.postal1} onChange={e=>setF({...f,postal1:e.target.value.replace(/\D/g,'').slice(0,3)})} style={{width:72,textAlign:'center'}}/>
+        <b>-</b>
+        <input inputMode="numeric" maxLength={4} placeholder="4567" value={f.postal2} onChange={e=>setF({...f,postal2:e.target.value.replace(/\D/g,'').slice(0,4)})} style={{width:84,textAlign:'center'}}/>
+       </div></div>
+      <textarea placeholder="Delivery address" rows={2} value={f.address} onChange={set('address')}/>
+      <div><small style={{fontWeight:600,color:'var(--g-dark)'}}>Delivery date</small>
+       <input type="date" min={new Date().toISOString().slice(0,10)} value={f.delivery_date} onChange={set('delivery_date')}/></div>
+      <div><small style={{fontWeight:600,color:'var(--g-dark)'}}>Delivery time slot</small>
+       <select value={f.delivery_time} onChange={set('delivery_time')}><option value="">Select a time slot</option>{TIME_SLOTS.map(s=><option key={s} value={s}>{s}</option>)}</select></div>
+      <textarea placeholder="Note for this order (optional)" rows={2} value={f.note} onChange={set('note')}/>
+      {err&&<div className="err" role="alert">{err}</div>}
+      <button className="lg" disabled={busy} onClick={confirm}>{busy?'Placing order…':'Confirm order → WhatsApp'}</button>
+     </div></>}
+   </div></aside></>}
+
+/* ---------- Site shell ---------- */
+function Site({route}){
+ const cat=useCatalog(true)
+ const [cart,setCart]=useState(()=>{try{return JSON.parse(localStorage.cart)||[]}catch{return[]}})
+ const [open,setOpen]=useState(false),[showTop,setShowTop]=useState(false)
+ useEffect(()=>{try{localStorage.cart=JSON.stringify(cart)}catch{}},[cart])
+ useEffect(()=>{const f=()=>setShowTop(window.scrollY>500);addEventListener('scroll',f,{passive:true});return()=>removeEventListener('scroll',f)},[])
+ useEffect(()=>{window.scrollTo(0,0)},[route.page,route.cat])
+ const add=(p,n=1)=>setCart(c=>c.find(i=>i.id===p.id)?c.map(i=>i.id===p.id?{...i,qty:Math.min(i.qty+n,p.stock)}:i):[...c,{...p,qty:n}])
+ const chg=(id,n)=>setCart(c=>c.map(i=>i.id===id?{...i,qty:i.qty+n}:i).filter(i=>i.qty>0))
+ const close=useCallback(()=>setOpen(false),[])
  return <>
-  <header>
-   <img className="logo" src={logo} alt="Sena Kade" style={{cursor:'pointer'}} onClick={()=>{setCat(null);setQ('')}}/>
-   <h1 style={{cursor:'pointer'}} onClick={()=>{setCat(null);setQ('')}}>Sena Kade<small>セナカデー</small></h1>
-   <input placeholder="Search items..." value={q} onChange={e=>setQ(e.target.value)}/>
-   <button onClick={()=>setOpen(true)}>Basket ({cart.reduce((a,i)=>a+i.qty,0)})</button></header>
-  <div style={{background:'var(--red)',color:'#fff',textAlign:'center',fontWeight:700,padding:'10px 16px',fontSize:14}}>
-   ඔබ මිලදී ගන්නා භාණ්ඩ නිසි ගුණාත්මකභාවයෙන් නොතිබුණහොත් නැවත ඔබට මුදල් ගෙවනු ලැබේ.
-  </div>
-  <div className="layout"><aside>
-   <div className={!cat?'on':''} onClick={()=>{setCat(null);setQ('')}}>All items</div>
-   {newArrivals.length>0&&<div className={cat==='new'?'on':''} onClick={()=>setCat('new')}>New Arrivals</div>}
-   {[...cats].sort((a,b)=>catRank(a)-catRank(b)).map(c=>{const k=catKind(c.name);return <div key={c.id} className={(cat===c.id?'on ':'')+(k?'hot '+k:'')} onClick={()=>setCat(c.id)}>{c.name}{k==='offers'&&<span className="tag">HOT</span>}{k==='veg'&&<span className="tag">FRESH</span>}</div>})}</aside>
+  <Header page={route.page} count={cart.reduce((a,i)=>a+i.qty,0)} openCart={()=>setOpen(true)}/>
   <main>
-   {typeof cat==='number'&&(()=>{const c=cats.find(x=>x.id===cat),k=c&&catKind(c.name);return k?<div className={'cat-banner '+k}>{c.name}</div>:null})()}
-   {!cat&&!q&&newArrivals.length>0&&<>
-    <div className="section-title">New Arrivals</div>
-    <div className="grid" style={{marginBottom:24}}>{newArrivals.map(p=><ProductCard key={p.id} p={p} add={add} qtyInCart={(cart.find(i=>i.id===p.id)||{}).qty||0}/>)}</div>
-    <div className="section-title">All Items</div></>}
-   {!shown.length&&<p>No items in this category yet.</p>}
-   <div className="grid">{shown.map(p=><ProductCard key={p.id} p={p} add={add} qtyInCart={(cart.find(i=>i.id===p.id)||{}).qty||0}/>)}</div></main></div>
+   {route.page==='home'&&<Home cat={cat}/>}
+   {route.page==='store'&&<><Guarantee/><Store cat={cat} cart={cart} add={add} route={route}/></>}
+   {route.page==='contact'&&<Contact/>}
+  </main>
+  <Footer/>
   {showTop&&<button className="back-to-top" onClick={()=>window.scrollTo({top:0,behavior:'smooth'})} aria-label="Back to top">↑</button>}
-  {open&&<div className="drawer"><div className="row"><h3>Your basket</h3><button className="alt" onClick={()=>setOpen(false)}>Close</button></div>
-   {!cart.length&&<p>Your basket is empty.</p>}
-   {cart.map(i=><div className="row" key={i.id}><span>{i.name}<br/><small>{yen(unit(i))} x {i.qty}</small></span>
-    <span><button className="alt" onClick={()=>chg(i.id,-1)}>-</button> {i.qty} <button className="alt" onClick={()=>chg(i.id,1)}>+</button></span></div>)}
-   {cart.length>0&&<><hr/><div className="row"><span>Subtotal</span><span>{yen(t.sub)}</span></div><div className="row"><span>Tax</span><span>{yen(t.tax)}</span></div>
-   <div className="row"><b>Total</b><b>{yen(t.total)}</b></div>
-   <div className="form"><input placeholder="Customer name" value={f.name} onChange={e=>setF({...f,name:e.target.value})}/>
-    <input placeholder="Mobile number" value={f.phone} onChange={e=>setF({...f,phone:e.target.value})}/>
-    <div><small style={{fontWeight:700,color:'var(--navy)'}}>Postal code</small>
-     <div className="row" style={{margin:0,justifyContent:'flex-start',gap:6}}>
-      <input inputMode="numeric" maxLength={3} placeholder="123" value={f.postal1} onChange={e=>setF({...f,postal1:e.target.value.replace(/\D/g,'').slice(0,3)})} style={{width:70,textAlign:'center'}}/>
-      <b>-</b>
-      <input inputMode="numeric" maxLength={4} placeholder="4567" value={f.postal2} onChange={e=>setF({...f,postal2:e.target.value.replace(/\D/g,'').slice(0,4)})} style={{width:80,textAlign:'center'}}/>
-     </div></div>
-    <textarea placeholder="Delivery address" value={f.address} onChange={e=>setF({...f,address:e.target.value})}/>
-    <div><small style={{fontWeight:700,color:'var(--navy)'}}>Delivery date</small>
-     <input type="date" min={new Date().toISOString().slice(0,10)} value={f.delivery_date} onChange={e=>setF({...f,delivery_date:e.target.value})} style={{width:'100%'}}/></div>
-    <div><small style={{fontWeight:700,color:'var(--navy)'}}>Delivery time slot</small>
-     <select value={f.delivery_time} onChange={e=>setF({...f,delivery_time:e.target.value})} style={{width:'100%'}}>
-      <option value="">Select a time slot</option>
-      {TIME_SLOTS.map(s=><option key={s} value={s}>{s}</option>)}
-     </select></div>
-    <textarea placeholder="Note for this order (optional)" value={f.note} onChange={e=>setF({...f,note:e.target.value})}/>
-    <button disabled={busy} onClick={confirm}>Confirm order → WhatsApp</button></div></>}</div>}
+  {open&&<Basket cart={cart} setCart={setCart} chg={chg} onClose={close}/>}
  </>}
 
-function ProductCard({p,add,qtyInCart}){
- const [sel,setSel]=useState(0)
- const maxSel=Math.max(0,p.stock-qtyInCart)
- return <div className="card">
-  {p.discount>0&&<span className="badge">-{yen(p.discount)}</span>}
-  {p.new_arrival&&<span className="badge new">NEW</span>}
-  {p.image_url?<img src={p.image_url} alt={p.name}/>:<div className="ph"/>}
-  <b>{p.name}</b><div>{p.discount>0&&<span className="old">{yen(p.price)} </span>}<span className="price">{yen(unit(p))}</span></div>
-  <small>Tax {p.tax}% extra{qtyInCart>0?` • ${qtyInCart} in basket`:''}</small>
-  {!p.available||p.stock<1?<button disabled>Sold out</button>:<>
-   <div className="row" style={{margin:0}}>
-    <button className="alt" onClick={()=>setSel(n=>Math.max(0,n-1))} disabled={sel<=0}>-</button>
-    <b>{sel}</b>
-    <button className="alt" onClick={()=>setSel(n=>Math.min(maxSel||0,n+1))} disabled={sel>=maxSel}>+</button>
-   </div>
-   <button disabled={maxSel<1||sel<1} onClick={()=>{add(p,sel);setSel(0)}}>{maxSel<1?'Sold out':'Add to basket'}</button>
-  </>}
-  </div>}
-
 const blank={name:'',price:0,tax:10,discount:0,available:true,new_arrival:false,stock:0,category_id:'',description:'',sku:'',image_url:''}
-const statusColor={Pending:'#f6a21e',Confirmed:'#2f8f4e',Delivered:'#223a5e',Cancelled:'#d7263d'}
+const statusColor={Pending:'#f6a21e',Confirmed:'#3d7a1c',Delivered:'#1d3d10',Cancelled:'#d7263d'}
 
 function Admin(){
  const [user,setUser]=useState(null),[em,setEm]=useState(''),[pw,setPw]=useState(''),[tab,setTab]=useState('d')
@@ -142,7 +340,8 @@ function Admin(){
   const r=id?await sb.from('products').update(row).eq('id',id):await sb.from('products').insert(row)
   if(r.error)return alert(r.error.message);setP(blank);load()}
  async function quick(x,field,value){await sb.from('products').update({[field]:value}).eq('id',x.id);load()}
- function exportExcel(){
+ async function exportExcel(){
+  const XLSX=await lazyXLSX()
   const rows=prods.map(x=>({
    'Product ID':x.product_code||'',
    'Item Name':x.name,
@@ -156,11 +355,12 @@ function Admin(){
   ws['!cols']=[{wch:14},{wch:36},{wch:12},{wch:8},{wch:10},{wch:8},{wch:18}]
   const wb=XLSX.utils.book_new()
   XLSX.utils.book_append_sheet(wb,ws,'Products')
-  XLSX.writeFile(wb,'sena-kade-products-'+new Date().toISOString().slice(0,10)+'.xlsx')
+  XLSX.writeFile(wb,'banana-leaf-products-'+new Date().toISOString().slice(0,10)+'.xlsx')
  }
  async function importExcel(e){
   const input=e.target,file=input.files[0];if(!file)return
   try{
+   const XLSX=await lazyXLSX()
    const buf=await file.arrayBuffer()
    const wb=XLSX.read(buf,{type:'array'})
    const rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{defval:''})
@@ -228,7 +428,7 @@ function Admin(){
  const num=k=>e=>setP({...p,[k]:e.target.value===''?'':Number(e.target.value)})
  if(!user)return <div style={{padding:24,maxWidth:360,margin:'60px auto'}} className="form kv">
   <img src={logo} alt="" width="60" style={{borderRadius:'50%',margin:'0 auto'}}/>
-  <h2 style={{textAlign:'center'}}>Sena Kade Admin</h2>
+  <h2 style={{textAlign:'center'}}>Banana Leaf Admin</h2>
   <input placeholder="Email" value={em} onChange={e=>setEm(e.target.value)}/>
   <input type="password" placeholder="Password" value={pw} onChange={e=>setPw(e.target.value)}/>
   <button onClick={login}>Sign in</button></div>
@@ -238,8 +438,8 @@ function Admin(){
  const todaySales=todays.reduce((a,o)=>a+o.total,0)
  const pshown=prods.filter(x=>x.name.toLowerCase().includes(pq.toLowerCase()))
 
- return <div style={{padding:16}}>
-  <div className="tabs">{[['d','Dashboard'],['p','Products'],['c','Categories'],['o','Orders']].map(([k,l])=><button key={k} className={tab===k?'':'alt'} onClick={()=>setTab(k)}>{l}</button>)}
+ return <div style={{padding:16,maxWidth:1200,margin:'0 auto'}}>
+  <div className="tabs"><a className="btn light" style={{padding:'9px 16px'}} href="#/">← Website</a>{[['d','Dashboard'],['p','Products'],['c','Categories'],['o','Orders']].map(([k,l])=><button key={k} className={tab===k?'':'alt'} onClick={()=>setTab(k)}>{l}</button>)}
    <button className="alt" onClick={()=>{sb.auth.signOut();setUser(null)}}>Sign out</button></div>
 
   {tab==='d'&&<>
@@ -264,7 +464,7 @@ function Admin(){
 
   {tab==='p'&&<><div className="form kv"><h3>{p.id?'Edit product':'Add new product'}</h3>
    <div><small style={{fontWeight:700,color:'var(--navy)'}}>Product ID</small>
-    {p.id?<b style={{color:'var(--pink)'}}>{p.product_code||'-'}</b>:<i style={{color:'#8a7a60'}}>Auto-generated after you add the product</i>}</div>
+    {p.id?<b style={{color:'var(--pink)'}}>{p.product_code||'-'}</b>:<i style={{color:'var(--muted)'}}>Auto-generated after you add the product</i>}</div>
    <div><small style={{fontWeight:700,color:'var(--navy)'}}>Item name</small><input placeholder="e.g. Araliya Sudu Kekulu - 5Kg" value={p.name} onChange={e=>setP({...p,name:e.target.value})}/></div>
    <div><small style={{fontWeight:700,color:'var(--navy)'}}>Price (JPY)</small><input type="number" value={p.price} onChange={num('price')}/></div>
    <div><small style={{fontWeight:700,color:'var(--navy)'}}>Tax %</small><input type="number" value={p.tax} onChange={num('tax')}/></div>
@@ -290,7 +490,7 @@ function Admin(){
      <input type="checkbox" checked={syncDel} onChange={e=>setSyncDel(e.target.checked)} style={{padding:0}}/> Delete products missing from the Excel file
     </label>
    </div>
-   <small style={{display:'block',marginBottom:10,color:'#8a7a60'}}>Excel rules: a row with a Product ID updates that product. A row with an empty Product ID is added as a new product (add its photo afterwards with Edit). A product whose row you removed from the file is deleted when the box above is ticked.</small>
+   <small style={{display:'block',marginBottom:10,color:'var(--muted)'}}>Excel rules: a row with a Product ID updates that product. A row with an empty Product ID is added as a new product (add its photo afterwards with Edit). A product whose row you removed from the file is deleted when the box above is ticked.</small>
    <table><thead><tr><th>Product ID</th><th>Item</th><th>Price</th><th>Discount</th><th>Stock</th><th>Status</th><th>Actions</th></tr></thead><tbody>{pshown.map(x=><tr key={x.id}>
     <td style={{fontWeight:700,color:'var(--pink)',whiteSpace:'nowrap'}}>{x.product_code||'-'}</td>
     <td>{x.name}{x.new_arrival&&<span className="chip" style={{background:'var(--green)',marginLeft:6}}>NEW</span>}</td>
@@ -340,12 +540,12 @@ function Invoice(){
   <div className="no-print" style={{textAlign:'right',marginBottom:16}}>
    <button onClick={()=>window.print()}>Print / Save as PDF</button>
   </div>
-  <div style={{display:'flex',justifyContent:'space-between',alignItems:'flex-start',borderBottom:'3px solid #172a45',paddingBottom:18,marginBottom:24}}>
-   <div><img src={logo} alt="Sena Kade" width="56" style={{borderRadius:'50%'}}/>
-    <h2 style={{margin:'8px 0 0',color:'#172a45'}}>Sena Kade</h2>
+  <div style={{display:'flex',justifyContent:'space-between',alignItems:'flex-start',borderBottom:'3px solid #1d3d10',paddingBottom:18,marginBottom:24}}>
+   <div><img src={logo} alt="Banana Leaf" width="56" style={{borderRadius:'50%'}}/>
+    <h2 style={{margin:'8px 0 0',color:'#1d3d10'}}>Banana Leaf</h2>
     <small style={{color:'#666'}}>Shizuoka, Japan</small></div>
    <div style={{textAlign:'right'}}>
-    <h1 style={{margin:0,letterSpacing:2,color:'#172a45'}}>INVOICE</h1>
+    <h1 style={{margin:0,letterSpacing:2,color:'#1d3d10'}}>INVOICE</h1>
     <div style={{marginTop:6,fontSize:14}}><b>Invoice No:</b> {no}</div>
     <div style={{fontSize:14}}><b>Date:</b> {date}</div>
     <div style={{fontSize:14}}><b>Status:</b> {o.status}</div>
@@ -358,7 +558,7 @@ function Invoice(){
     <div style={{fontSize:15,marginTop:4}}>{o.delivery_date||'-'}<br/>{o.delivery_time||'-'}</div></div>
   </div>
   <table style={{width:'100%',borderCollapse:'collapse',marginBottom:20}}>
-   <thead><tr style={{background:'#172a45',color:'#fff'}}>
+   <thead><tr style={{background:'#1d3d10',color:'#fff'}}>
     <th style={{padding:'8px 10px',textAlign:'left'}}>#</th>
     <th style={{padding:'8px 10px',textAlign:'left'}}>Description</th>
     <th style={{padding:'8px 10px',textAlign:'right'}}>Qty</th>
@@ -379,16 +579,17 @@ function Invoice(){
    <table style={{minWidth:260}}><tbody>
     <tr><td style={{padding:'4px 10px'}}>Subtotal</td><td style={{padding:'4px 10px',textAlign:'right'}}>{yen(o.subtotal)}</td></tr>
     <tr><td style={{padding:'4px 10px'}}>Tax</td><td style={{padding:'4px 10px',textAlign:'right'}}>{yen(o.tax)}</td></tr>
-    <tr style={{borderTop:'2px solid #172a45',fontWeight:700,fontSize:17}}><td style={{padding:'8px 10px'}}>Total (JPY)</td><td style={{padding:'8px 10px',textAlign:'right'}}>{yen(o.total)}</td></tr>
+    <tr style={{borderTop:'2px solid #1d3d10',fontWeight:700,fontSize:17}}><td style={{padding:'8px 10px'}}>Total (JPY)</td><td style={{padding:'8px 10px',textAlign:'right'}}>{yen(o.total)}</td></tr>
    </tbody></table>
   </div>
-  {o.order_note&&<div style={{marginBottom:20,padding:'10px 14px',background:'#fff8ee',borderRadius:8,fontSize:13}}><b>Note:</b> {o.order_note}</div>}
+  {o.order_note&&<div style={{marginBottom:20,padding:'10px 14px',background:'#f5faee',borderRadius:8,fontSize:13}}><b>Note:</b> {o.order_note}</div>}
   <div style={{marginTop:40,paddingTop:16,borderTop:'1px solid #e5e5e5',fontSize:12,color:'#888',textAlign:'center'}}>
-   Thank you for shopping with Sena Kade. This is a computer-generated invoice.
+   Thank you for shopping with Banana Leaf. This is a computer-generated invoice.
   </div>
  </div>}
 
 export default function App(){
  const [h,setH]=useState(location.hash);useEffect(()=>{const f=()=>setH(location.hash);addEventListener('hashchange',f);return()=>removeEventListener('hashchange',f)},[])
  if(h.startsWith('#/invoice/'))return <Invoice/>
- return h.startsWith('#/admin')?<Admin/>:<Shop/>}
+ if(h.startsWith('#/admin'))return <Admin/>
+ return <Site route={parseRoute(h)}/>}
