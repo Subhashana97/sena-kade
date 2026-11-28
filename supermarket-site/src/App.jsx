@@ -3,7 +3,7 @@ import {createClient} from '@supabase/supabase-js'
 import logo from './assets/logo.webp'
 const sb=createClient(import.meta.env.VITE_SUPABASE_URL,import.meta.env.VITE_SUPABASE_ANON_KEY)
 const WA=import.meta.env.VITE_WHATSAPP_NUMBER||'817086901215'
-const BRAND='Banana Leaf'
+const BRAND='Sena Kade'
 // Fill these in to show them on the Contact page (empty ones are hidden)
 const CONTACT={address:'Shizuoka, Japan',email:'',hours:'',instagram:'',facebook:''}
 const yen=n=>new Intl.NumberFormat('ja-JP',{style:'currency',currency:'JPY'}).format(n)
@@ -61,7 +61,7 @@ function parseRoute(h){
 /* ---------- shared bits ---------- */
 function Header({page,count,openCart}){
  return <header className="site-header"><div className="wrap">
-  <a className="brand" href="#/"><img src={logo} alt="" width="46" height="46"/><span><b>{BRAND}</b><small>කෙසෙල් කොළේ · Shizuoka</small></span></a>
+  <a className="brand" href="#/"><img src={logo} alt="" width="46" height="46"/><span><b>{BRAND}</b><small>සෙනා කඩේ · Shizuoka</small></span></a>
   <nav className="nav" aria-label="Main">
    <a href="#/" className={page==='home'?'on':''}>Home</a>
    <a href="#/store" className={page==='store'?'on':''}>Store</a>
@@ -76,7 +76,7 @@ function Guarantee(){return <div className="guarantee">ඔබ මිලදී �
 
 function Footer(){
  return <footer className="site-footer"><div className="wrap">
-  <div><b>{BRAND}</b><small>කෙසෙල් කොළේ · バナナリーフ</small><small>Sri Lankan groceries, Shizuoka, Japan</small></div>
+  <div><b>{BRAND}</b><small>セナカデー</small><small>Sri Lankan groceries, Shizuoka, Japan</small></div>
   <div><a href="#/">Home</a><a href="#/store">Store</a><a href="#/contact">Contact us</a></div>
   <div><a href={`https://wa.me/${WA}`} target="_blank" rel="noopener">WhatsApp us</a><small>© {new Date().getFullYear()} {BRAND}</small></div>
  </div></footer>}
@@ -147,7 +147,7 @@ function Home({cat}){
   </div></section>}
 
   <section className="sec"><div className="wrap">
-   <div className="sec-head"><div><h2>Why Banana Leaf?</h2></div></div>
+   <div className="sec-head"><div><h2>Why Sena Kade?</h2></div></div>
    <div className="feat">
     <div><span className="ic">🌿</span><h3>Fresh & authentic</h3><p>Real Sri Lankan products, picked with care for quality.</p></div>
     <div><span className="ic">🚚</span><h3>Home delivery</h3><p>Choose your own date and time slot — we bring it to you.</p></div>
@@ -355,7 +355,7 @@ function Admin(){
   ws['!cols']=[{wch:14},{wch:36},{wch:12},{wch:8},{wch:10},{wch:8},{wch:18}]
   const wb=XLSX.utils.book_new()
   XLSX.utils.book_append_sheet(wb,ws,'Products')
-  XLSX.writeFile(wb,'banana-leaf-products-'+new Date().toISOString().slice(0,10)+'.xlsx')
+  XLSX.writeFile(wb,'sena-kade-products-'+new Date().toISOString().slice(0,10)+'.xlsx')
  }
  async function importExcel(e){
   const input=e.target,file=input.files[0];if(!file)return
@@ -428,7 +428,7 @@ function Admin(){
  const num=k=>e=>setP({...p,[k]:e.target.value===''?'':Number(e.target.value)})
  if(!user)return <div style={{padding:24,maxWidth:360,margin:'60px auto'}} className="form kv">
   <img src={logo} alt="" width="60" style={{borderRadius:'50%',margin:'0 auto'}}/>
-  <h2 style={{textAlign:'center'}}>Banana Leaf Admin</h2>
+  <h2 style={{textAlign:'center'}}>Sena Kade Admin</h2>
   <input placeholder="Email" value={em} onChange={e=>setEm(e.target.value)}/>
   <input type="password" placeholder="Password" value={pw} onChange={e=>setPw(e.target.value)}/>
   <button onClick={login}>Sign in</button></div>
@@ -541,8 +541,8 @@ function Invoice(){
    <button onClick={()=>window.print()}>Print / Save as PDF</button>
   </div>
   <div style={{display:'flex',justifyContent:'space-between',alignItems:'flex-start',borderBottom:'3px solid #1d3d10',paddingBottom:18,marginBottom:24}}>
-   <div><img src={logo} alt="Banana Leaf" width="56" style={{borderRadius:'50%'}}/>
-    <h2 style={{margin:'8px 0 0',color:'#1d3d10'}}>Banana Leaf</h2>
+   <div><img src={logo} alt="Sena Kade" width="56" style={{borderRadius:'50%'}}/>
+    <h2 style={{margin:'8px 0 0',color:'#1d3d10'}}>Sena Kade</h2>
     <small style={{color:'#666'}}>Shizuoka, Japan</small></div>
    <div style={{textAlign:'right'}}>
     <h1 style={{margin:0,letterSpacing:2,color:'#1d3d10'}}>INVOICE</h1>
@@ -584,7 +584,7 @@ function Invoice(){
   </div>
   {o.order_note&&<div style={{marginBottom:20,padding:'10px 14px',background:'#f5faee',borderRadius:8,fontSize:13}}><b>Note:</b> {o.order_note}</div>}
   <div style={{marginTop:40,paddingTop:16,borderTop:'1px solid #e5e5e5',fontSize:12,color:'#888',textAlign:'center'}}>
-   Thank you for shopping with Banana Leaf. This is a computer-generated invoice.
+   Thank you for shopping with Sena Kade. This is a computer-generated invoice.
   </div>
  </div>}
 
