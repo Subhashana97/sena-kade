@@ -117,14 +117,9 @@ function ProductCard({p,add,qtyInCart}){
 
 /* ---------- category carousel ---------- */
 function CatCarousel({items}){
- const ref=useRef(null)
- const by=d=>ref.current&&ref.current.scrollBy({left:d*ref.current.clientWidth*.8,behavior:'smooth'})
- return <div className="car">
-  <button className="car-btn l" aria-label="Previous" onClick={()=>by(-1)}>‹</button>
-  <div className="car-track" ref={ref}>{items.map(c=><a key={c.key} className={'cc '+(c.kind||'')} href={c.href}>
-   {c.image_url?<img src={c.image_url} alt="" loading="lazy" decoding="async"/>:<span className="cc-ic" aria-hidden="true">{c.icon}</span>}
-   <div className="cc-l"><b>{c.name}</b><small>{c.count} items</small></div></a>)}</div>
-  <button className="car-btn r" aria-label="Next" onClick={()=>by(1)}>›</button></div>}
+ return <div className="catgrid">{items.map(c=><a key={c.key} className={'cc '+(c.kind||'')} href={c.href}>
+  {c.image_url?<img src={c.image_url} alt="" loading="lazy" decoding="async"/>:<span className="cc-ic" aria-hidden="true">{c.icon}</span>}
+  <div className="cc-l"><b>{c.name}</b><small>{c.count} items</small></div></a>)}</div>}
 
 /* ---------- Home ---------- */
 function Home({cat}){
