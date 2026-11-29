@@ -16,6 +16,11 @@ const catIcon=n=>{const k=catKind(n);if(k==='offers')return '🔥';if(k==='veg')
  return /rice|flour|grain|dhal|lentil/.test(s)?'🌾':/spice|curry|masala/.test(s)?'🌶️':/fish|meat|chicken|seafood/.test(s)?'🐟':/drink|tea|coffee|beverage/.test(s)?'🍵':/snack|biscuit|sweet/.test(s)?'🍪':/fruit/.test(s)?'🍌':/oil|sauce/.test(s)?'🫙':'🛒'}
 const isToday=d=>{const a=new Date(d),b=new Date();return a.toDateString()===b.toDateString()}
 const lazyXLSX=()=>import('xlsx')
+// shrink a photo in the browser before upload (fast pages, small storage)
+const shrink=(file,max=900)=>new Promise((res,rej)=>{const img=new Image(),u=URL.createObjectURL(file)
+ img.onload=()=>{const k=Math.min(1,max/Math.max(img.width,img.height)),c=document.createElement('canvas');c.width=Math.round(img.width*k);c.height=Math.round(img.height*k)
+  c.getContext('2d').drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(u);c.toBlob(b=>b?res(b):rej(new Error('Could not process image')),'image/webp',.82)}
+ img.onerror=()=>rej(new Error('Not a valid image'));img.src=u})
 
 function buildWaMessage(o,no){
  const lines=o.items.map((i,n)=>`${n+1}. ${i.name}  x${i.qty}  @ ${yen(i.price)} = ${yen(i.price*i.qty)}`).join('\n')
@@ -110,6 +115,17 @@ function ProductCard({p,add,qtyInCart}){
   </>}
  </div>}
 
+/* ---------- category carousel ---------- */
+function CatCarousel({items}){
+ const ref=useRef(null)
+ const by=d=>ref.current&&ref.current.scrollBy({left:d*ref.current.clientWidth*.8,behavior:'smooth'})
+ return <div className="car">
+  <button className="car-btn l" aria-label="Previous" onClick={()=>by(-1)}>‹</button>
+  <div className="car-track" ref={ref}>{items.map(c=><a key={c.key} className={'cc '+(c.kind||'')} href={c.href}>
+   {c.image_url?<img src={c.image_url} alt="" loading="lazy" decoding="async"/>:<span className="cc-ic" aria-hidden="true">{c.icon}</span>}
+   <div className="cc-l"><b>{c.name}</b><small>{c.count} items</small></div></a>)}</div>
+  <button className="car-btn r" aria-label="Next" onClick={()=>by(1)}>›</button></div>}
+
 /* ---------- Home ---------- */
 function Home({cat}){
  const {cats,prods,ready,loading,error,reload}=cat
@@ -132,10 +148,7 @@ function Home({cat}){
    <div className="sec-head"><div><h2>Shop by category</h2><p>Find what you need in a tap.</p></div><a href="#/store">View all items →</a></div>
    {error&&!ready?<Problem error={error} retry={reload}/>:
     !ready&&loading?<div className="cat-tiles">{Array.from({length:6},(_,i)=><div key={i} className="skel" style={{height:112}}/>)}</div>:
-    <div className="cat-tiles">
-     <a className="tile" href="#/store"><span className="ic">🛍️</span>All items<small>{prods.length} products</small></a>
-     {sorted.map(c=>{const k=catKind(c.name);return <a key={c.id} className={'tile '+k} href={'#/store/'+c.id}><span className="ic">{catIcon(c.name)}</span>{c.name}<small>{countOf(c.id)} items</small></a>})}
-    </div>}
+    <CatCarousel items={[{key:'all',name:'All items',count:prods.length,href:'#/store',icon:'🛍️'},...sorted.map(c=>({key:c.id,name:c.name,count:countOf(c.id),href:'#/store/'+c.id,image_url:c.image_url,kind:catKind(c.name),icon:catIcon(c.name)}))]}/>}
   </div></section>
 
   {news.length>0&&<section className="sec alt"><div className="wrap">
@@ -203,7 +216,8 @@ function Store({cat,cart,add,route}){
    <section>
     <div className="search"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
      <input type="search" placeholder="Search items..." value={q} onChange={e=>setQ(e.target.value)} aria-label="Search items"/></div>
-    {k&&<div className={'cat-banner '+k}>{cur.name}</div>}
+    {k&&!cur.image_url&&<div className={'cat-banner '+k}>{cur.name}</div>}
+    {cur&&cur.image_url&&<div className="cat-photo"><img src={cur.image_url} alt="" decoding="async"/><b>{cur.name}</b></div>}
     {error&&!ready?<Problem error={error} retry={reload}/>:
      !ready?<Skeletons/>:<>
       {error&&<div className="err" style={{marginBottom:12}}>Showing saved items — couldn't refresh. <a href="#/store" onClick={e=>{e.preventDefault();reload()}}>Retry</a></div>}
@@ -422,6 +436,12 @@ function Admin(){
   }catch(err){alert('Could not read that file: '+err.message)}
   finally{input.value=''}
  }
+ async function catPhoto(c,e){const file=e.target.files[0];e.target.value='';if(!file)return
+  try{const blob=await shrink(file,900);const path='cat-'+c.id+'-'+Date.now()+'.webp'
+   const up=await sb.storage.from('products').upload(path,blob,{contentType:'image/webp'});if(up.error)throw up.error
+   const url=sb.storage.from('products').getPublicUrl(path).data.publicUrl
+   const r=await sb.from('categories').update({image_url:url}).eq('id',c.id);if(r.error)throw r.error
+   load()}catch(err){alert('Could not save photo: '+err.message+(/image_url/.test(err.message)?'\n\nRun add-category-image.sql in Supabase first.':''))}}
  async function upload(e){const file=e.target.files[0];if(!file)return;const path=Date.now()+'-'+file.name.replace(/[^\w.]/g,'_')
   const {error}=await sb.storage.from('products').upload(path,file);if(error)return alert(error.message)
   setP({...p,image_url:sb.storage.from('products').getPublicUrl(path).data.publicUrl})}
@@ -503,16 +523,19 @@ function Admin(){
     </div></td></tr>)}</tbody></table></>}
 
   {tab==='c'&&<><div className="row kv" style={{justifyContent:'flex-start'}}><input placeholder="New category" value={cn} onChange={e=>setCn(e.target.value)}/><button onClick={async()=>{if(!cn)return;const r=await sb.from('categories').insert({name:cn});if(r.error)return alert(r.error.message);setCn('');load()}}>Add category</button></div>
-   <table><tbody>{cats.map(c=><tr key={c.id}>
+   <div className="admin-scroll"><table><tbody>{cats.map(c=><tr key={c.id}>
+    <td style={{width:76}}>{c.image_url?<img src={c.image_url} alt="" width="64" height="64" style={{objectFit:'cover',borderRadius:10,display:'block'}}/>:<div style={{width:64,height:64,borderRadius:10,background:'var(--tint)',display:'flex',alignItems:'center',justifyContent:'center',fontSize:12,color:'var(--muted)'}}>No photo</div>}</td>
     <td>{ecId===c.id?<input value={ecName} onChange={e=>setEcName(e.target.value)} style={{width:'100%'}}/>:c.name}</td>
     <td><div className="actions">
      {ecId===c.id?<>
       <button className="ghost alt" onClick={async()=>{if(!ecName.trim())return alert('Category name required');const r=await sb.from('categories').update({name:ecName.trim()}).eq('id',c.id);if(r.error)return alert(r.error.message);setEcId(null);load()}}>Save</button>
       <button className="ghost alt" onClick={()=>setEcId(null)}>Cancel</button></>
       :<>
+      <label className="ghost alt" style={{display:'inline-flex',alignItems:'center',padding:'4px 8px',cursor:'pointer',margin:0,border:'1px solid var(--line)',borderRadius:10,fontWeight:600,fontSize:13}}>{c.image_url?'Change photo':'Add photo'}<input type="file" accept="image/*" style={{display:'none'}} onChange={e=>catPhoto(c,e)}/></label>
+      {c.image_url&&<button className="ghost alt" onClick={async()=>{const r=await sb.from('categories').update({image_url:null}).eq('id',c.id);if(r.error)return alert(r.error.message);load()}}>Remove photo</button>}
       <button className="ghost alt" onClick={()=>{setEcId(c.id);setEcName(c.name)}}>Rename</button>
       <button className="del" onClick={async()=>{if(confirm('Delete category? Its items stay, uncategorised.')){await sb.from('categories').delete().eq('id',c.id);load()}}}>Delete</button></>}
-    </div></td></tr>)}</tbody></table></>}
+    </div></td></tr>)}</tbody></table></div></>}
 
   {tab==='o'&&<table><thead><tr><th>Order</th><th>Customer</th><th>Items</th><th>Total</th><th>Status</th></tr></thead><tbody>{orders.map(o=><tr key={o.id}>
    <td><a href={'#/invoice/'+o.id} target="_blank" rel="noopener" style={{color:'var(--pink)',fontWeight:700,textDecoration:'underline',cursor:'pointer'}}>{orderNo(o)}</a></td>
