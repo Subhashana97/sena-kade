@@ -311,9 +311,31 @@ function Basket({cart,setCart,chg,onClose}){
      </div></>}
    </div></aside></>}
 
+/* ---------- snow effect ---------- */
+function Snow(){
+ const ref=useRef(null)
+ useEffect(()=>{
+  if(window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches)return
+  const cv=ref.current,cx=cv.getContext('2d');let w,h,raf,fl=[],dpr=Math.min(2,window.devicePixelRatio||1)
+  const size=()=>{w=innerWidth;h=innerHeight;cv.width=w*dpr;cv.height=h*dpr;cv.style.width=w+'px';cv.style.height=h+'px';cx.setTransform(dpr,0,0,dpr,0,0)}
+  const mk=top=>({x:Math.random()*w,y:top?-10:Math.random()*h,r:1.5+Math.random()*3,s:.4+Math.random()*1.1,d:Math.random()*Math.PI*2,v:.5+Math.random()*.8})
+  size();const n=w<640?35:70;fl=Array.from({length:n},()=>mk(false))
+  const tick=()=>{cx.clearRect(0,0,w,h)
+   for(const f of fl){f.d+=.01*f.v;f.y+=f.s;f.x+=Math.sin(f.d)*.6
+    if(f.y>h+10){Object.assign(f,mk(true))}
+    cx.beginPath();cx.arc(f.x,f.y,f.r,0,6.283);cx.fillStyle='rgba(255,255,255,.95)';cx.fill();cx.lineWidth=1;cx.strokeStyle='rgba(90,145,190,.7)';cx.stroke()}
+   raf=requestAnimationFrame(tick)}
+  const vis=()=>{cancelAnimationFrame(raf);if(!document.hidden)raf=requestAnimationFrame(tick)}
+  addEventListener('resize',size);document.addEventListener('visibilitychange',vis);raf=requestAnimationFrame(tick)
+  return()=>{cancelAnimationFrame(raf);removeEventListener('resize',size);document.removeEventListener('visibilitychange',vis)}
+ },[])
+ return <canvas ref={ref} aria-hidden="true" style={{position:'fixed',left:0,top:0,pointerEvents:'none',zIndex:15}}/>}
+
 /* ---------- Site shell ---------- */
 function Site({route}){
  const cat=useCatalog(true)
+ const [snow,setSnow]=useState(()=>{try{return localStorage.snow_v1==='on'}catch{return false}})
+ useEffect(()=>{sb.from('site_settings').select('value').eq('key','snow').maybeSingle().then(r=>{if(r.error||!r.data)return;const on=r.data.value==='on';setSnow(on);try{localStorage.snow_v1=r.data.value}catch{}}).catch(()=>{})},[])
  const [cart,setCart]=useState(()=>{try{return JSON.parse(localStorage.cart)||[]}catch{return[]}})
  const [open,setOpen]=useState(false),[showTop,setShowTop]=useState(false)
  useEffect(()=>{try{localStorage.cart=JSON.stringify(cart)}catch{}},[cart])
@@ -330,6 +352,7 @@ function Site({route}){
    {route.page==='contact'&&<Contact/>}
   </main>
   <Footer/>
+  {snow&&<Snow/>}
   {showTop&&<button className="back-to-top" onClick={()=>window.scrollTo({top:0,behavior:'smooth'})} aria-label="Back to top">↑</button>}
   {open&&<Basket cart={cart} setCart={setCart} chg={chg} onClose={close}/>}
  </>}
@@ -340,6 +363,9 @@ const statusColor={Pending:'#f6a21e',Confirmed:'#3d7a1c',Delivered:'#1d3d10',Can
 function Admin(){
  const [user,setUser]=useState(null),[em,setEm]=useState(''),[pw,setPw]=useState(''),[tab,setTab]=useState('d')
  const [cats,setCats]=useState([]),[prods,setProds]=useState([]),[orders,setOrders]=useState([]),[p,setP]=useState(blank),[cn,setCn]=useState(''),[pq,setPq]=useState('')
+ const [snowOn,setSnowOn]=useState(false)
+ useEffect(()=>{if(user)sb.from('site_settings').select('value').eq('key','snow').maybeSingle().then(r=>setSnowOn(r.data?.value==='on'))},[user])
+ async function toggleSnow(){const v=snowOn?'off':'on';const r=await sb.from('site_settings').upsert({key:'snow',value:v});if(r.error)return alert('Could not save: '+r.error.message+'\n\nRun add-snow-setting.sql in Supabase first.');setSnowOn(!snowOn);try{localStorage.snow_v1=v}catch{}}
  const [ecId,setEcId]=useState(null),[ecName,setEcName]=useState(''),[syncDel,setSyncDel]=useState(true)
  useEffect(()=>{sb.auth.getSession().then(r=>setUser(r.data.session?.user||null))},[])
  const load=()=>{sb.from('categories').select('*').order('name').then(r=>setCats(r.data||[]));sb.from('products').select('*').order('id',{ascending:false}).then(r=>setProds(r.data||[]));sb.from('orders').select('*').order('id',{ascending:false}).then(r=>setOrders(r.data||[]))}
@@ -458,6 +484,7 @@ function Admin(){
    <button className="alt" onClick={()=>{sb.auth.signOut();setUser(null)}}>Sign out</button></div>
 
   {tab==='d'&&<>
+   <div className="kv" style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:12,flexWrap:'wrap'}}><div><b>❄️ Snow effect</b><br/><small>Falling snow on the customer website (Home, Store, Contact)</small></div><button className={snowOn?'':'alt'} onClick={toggleSnow}>{snowOn?'ON – tap to turn off':'OFF – tap to turn on'}</button></div>
    <div className="stat-grid">
     <div className="kv"><small>Total Products</small><h2>{prods.length}</h2></div>
     <div className="kv"><small>Total Categories</small><h2>{cats.length}</h2></div>
