@@ -52,7 +52,11 @@ function useCatalog(enabled){
   }catch(e){setSt({loading:false,error:e.message||'Network problem'})}
  },[])
  useEffect(()=>{if(enabled)load()},[enabled,load])
- return {cats:data?.cats||[],prods:data?.prods||[],ready:!!data,loading:st.loading,error:st.error,reload:load}
+ // categories switched OFF in admin are hidden together with their items
+ const cats=(data?.cats||[]).filter(c=>c.active!==false)
+ const ok=new Set(cats.map(c=>c.id))
+ const prods=(data?.prods||[]).filter(p=>p.category_id==null||ok.has(p.category_id))
+ return {cats,prods,ready:!!data,loading:st.loading,error:st.error,reload:load}
 }
 
 /* ---------- routing ---------- */
@@ -339,6 +343,8 @@ function Site({route}){
  const [cart,setCart]=useState(()=>{try{return JSON.parse(localStorage.cart)||[]}catch{return[]}})
  const [open,setOpen]=useState(false),[showTop,setShowTop]=useState(false)
  useEffect(()=>{try{localStorage.cart=JSON.stringify(cart)}catch{}},[cart])
+ // drop basket items whose category was switched off (or product removed) once fresh data is in
+ useEffect(()=>{if(!cat.ready||cat.loading||cat.error)return;const ids=new Set(cat.prods.map(p=>p.id));setCart(c=>c.some(i=>!ids.has(i.id))?c.filter(i=>ids.has(i.id)):c)},[cat.ready,cat.loading,cat.error,cat.prods])
  useEffect(()=>{const f=()=>setShowTop(window.scrollY>500);addEventListener('scroll',f,{passive:true});return()=>removeEventListener('scroll',f)},[])
  useEffect(()=>{window.scrollTo(0,0)},[route.page,route.cat])
  const add=(p,n=1)=>setCart(c=>c.find(i=>i.id===p.id)?c.map(i=>i.id===p.id?{...i,qty:Math.min(i.qty+n,p.stock)}:i):[...c,{...p,qty:n}])
@@ -553,6 +559,7 @@ function Admin(){
       <button className="ghost alt" onClick={async()=>{if(!ecName.trim())return alert('Category name required');const r=await sb.from('categories').update({name:ecName.trim()}).eq('id',c.id);if(r.error)return alert(r.error.message);setEcId(null);load()}}>Save</button>
       <button className="ghost alt" onClick={()=>setEcId(null)}>Cancel</button></>
       :<>
+      <button className={c.active===false?'del':''} style={{padding:'4px 10px',fontSize:13}} title="Show or hide this category and its items on the store" onClick={async()=>{const r=await sb.from('categories').update({active:c.active===false}).eq('id',c.id);if(r.error)return alert('Could not save: '+r.error.message+(/active/.test(r.error.message)?'\n\nRun add-category-active.sql in Supabase first.':''));load()}}>{c.active===false?'OFF (hidden)':'ON (visible)'}</button>
       <label className="ghost alt" style={{display:'inline-flex',alignItems:'center',padding:'4px 8px',cursor:'pointer',margin:0,border:'1px solid var(--line)',borderRadius:10,fontWeight:600,fontSize:13}}>{c.image_url?'Change photo':'Add photo'}<input type="file" accept="image/*" style={{display:'none'}} onChange={e=>catPhoto(c,e)}/></label>
       {c.image_url&&<button className="ghost alt" onClick={async()=>{const r=await sb.from('categories').update({image_url:null}).eq('id',c.id);if(r.error)return alert(r.error.message);load()}}>Remove photo</button>}
       <button className="ghost alt" onClick={()=>{setEcId(c.id);setEcName(c.name)}}>Rename</button>
