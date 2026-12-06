@@ -472,6 +472,7 @@ function Admin(){
  async function upload(e){const file=e.target.files[0];if(!file)return;const path=Date.now()+'-'+file.name.replace(/[^\w.]/g,'_')
   const {error}=await sb.storage.from('products').upload(path,file);if(error)return alert(error.message)
   setP({...p,image_url:sb.storage.from('products').getPublicUrl(path).data.publicUrl})}
+ useEffect(()=>{if(!p.id)return;const k=e=>e.key==='Escape'&&setP(blank);addEventListener('keydown',k);return()=>removeEventListener('keydown',k)},[p.id])
  const num=k=>e=>setP({...p,[k]:e.target.value===''?'':Number(e.target.value)})
  if(!user)return <div style={{padding:24,maxWidth:360,margin:'60px auto'}} className="form kv">
   <img src={logo} alt="" width="60" style={{borderRadius:'50%',margin:'0 auto'}}/>
@@ -510,7 +511,7 @@ function Admin(){
    </tbody></table>
   </>}
 
-  {tab==='p'&&<><div className="form kv"><h3>{p.id?'Edit product':'Add new product'}</h3>
+  {tab==='p'&&<>{p.id&&<div className="overlay" onClick={()=>setP(blank)}/>}<div className={'form kv'+(p.id?' edit-modal':'')} role={p.id?'dialog':undefined}><h3>{p.id?'Edit product':'Add new product'}</h3>
    <div><small style={{fontWeight:700,color:'var(--navy)'}}>Product ID</small>
     {p.id?<b style={{color:'var(--pink)'}}>{p.product_code||'-'}</b>:<i style={{color:'var(--muted)'}}>Auto-generated after you add the product</i>}</div>
    <div><small style={{fontWeight:700,color:'var(--navy)'}}>Item name</small><input placeholder="e.g. Araliya Sudu Kekulu - 5Kg" value={p.name} onChange={e=>setP({...p,name:e.target.value})}/></div>
