@@ -390,10 +390,11 @@ function Admin(){
    'Tax %':x.tax,
    'Discount (JPY)':x.discount||0,
    'Stock':x.stock,
-   'Category':cats.find(c=>c.id===x.category_id)?.name||''
+   'Category':cats.find(c=>c.id===x.category_id)?.name||'',
+   'Available':x.available?'Yes':'No'
   }))
   const ws=XLSX.utils.json_to_sheet(rows)
-  ws['!cols']=[{wch:14},{wch:36},{wch:12},{wch:8},{wch:10},{wch:8},{wch:18}]
+  ws['!cols']=[{wch:14},{wch:36},{wch:12},{wch:8},{wch:10},{wch:8},{wch:18},{wch:11}]
   const wb=XLSX.utils.book_new()
   XLSX.utils.book_append_sheet(wb,ws,'Products')
   XLSX.writeFile(wb,'sena-kade-products-'+new Date().toISOString().slice(0,10)+'.xlsx')
@@ -412,6 +413,7 @@ function Admin(){
    if(pr.error||cr.error)throw new Error((pr.error||cr.error).message)
    const dbProds=pr.data,dbCats=cr.data
    const errors=[],warns=[],updates=[],creates=[],keep=new Set()
+   const availv=(row,fb,line)=>{const v=String(row['Available']??'').trim().toLowerCase();if(!v)return fb;if(['yes','y','true','1','available'].includes(v))return true;if(['no','n','false','0','unavailable'].includes(v))return false;errors.push(`Row ${line}: "Available" must be Yes or No (found "${row['Available']}")`);return fb}
    const numv=(row,key,fb,line)=>{const v=row[key];if(v===''||v==null)return fb;const x=Number(v);if(!Number.isFinite(x)){errors.push(`Row ${line}: "${key}" must be a number (found "${v}")`);return fb}return x}
    rows.forEach((row,i)=>{
     const line=i+2
@@ -432,14 +434,15 @@ function Admin(){
       tax:numv(row,'Tax %',m.tax,line),
       discount:numv(row,'Discount (JPY)',m.discount||0,line),
       stock:numv(row,'Stock',m.stock,line),
-      category_id:catName&&cat?cat.id:m.category_id}})
+      category_id:catName&&cat?cat.id:m.category_id,
+      available:availv(row,m.available,line)}})
     }else{
      creates.push({name,
       price:numv(row,'Price (JPY)',0,line),
       tax:numv(row,'Tax %',10,line),
       discount:numv(row,'Discount (JPY)',0,line),
       stock:numv(row,'Stock',0,line),
-      category_id:cat?cat.id:null,available:true,new_arrival:false})
+      category_id:cat?cat.id:null,available:availv(row,true,line),new_arrival:false})
     }
    })
    if(errors.length)return alert('Nothing was changed. Please fix these problems in the Excel file and upload again:\n\n'+errors.slice(0,20).join('\n')+(errors.length>20?`\n...and ${errors.length-20} more`:''))
@@ -511,7 +514,7 @@ function Admin(){
    </tbody></table>
   </>}
 
-  {tab==='p'&&<>{p.id&&<div className="overlay" onClick={()=>setP(blank)}/>}<div className={'form kv'+(p.id?' edit-modal':'')} role={p.id?'dialog':undefined}><h3>{p.id?'Edit product':'Add new product'}</h3>
+  {tab==='p'&&<>{p.id&&<div className="overlay" onClick={()=>setP(blank)}/>}<div className={'form kv'+(p.id?' edit-modal':'')} role={p.id?'dialog':undefined} style={p.id?{position:'fixed',top:'50%',left:'50%',transform:'translate(-50%,-50%)',width:'min(560px,94vw)',maxWidth:'none',maxHeight:'90vh',overflow:'auto',zIndex:41,margin:0,boxShadow:'0 20px 60px rgba(0,0,0,.35)',borderRadius:18}:undefined}><h3>{p.id?'Edit product':'Add new product'}</h3>
    <div><small style={{fontWeight:700,color:'var(--navy)'}}>Product ID</small>
     {p.id?<b style={{color:'var(--pink)'}}>{p.product_code||'-'}</b>:<i style={{color:'var(--muted)'}}>Auto-generated after you add the product</i>}</div>
    <div><small style={{fontWeight:700,color:'var(--navy)'}}>Item name</small><input placeholder="e.g. Araliya Sudu Kekulu - 5Kg" value={p.name} onChange={e=>setP({...p,name:e.target.value})}/></div>
