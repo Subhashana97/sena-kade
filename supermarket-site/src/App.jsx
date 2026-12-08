@@ -122,12 +122,15 @@ function CatCarousel({items}){
   {c.image_url?<img src={c.image_url} alt="" loading="lazy" decoding="async"/>:<span className="cc-ic" aria-hidden="true">{c.icon}</span>}
   <div className="cc-l"><b>{c.name}</b><small>{c.count} items</small></div></a>)}</div>}
 
+const stockRank=p=>!p.available||p.stock<1?1:0
+const inStockFirst=items=>[...items].sort((a,b)=>stockRank(a)-stockRank(b))
+
 /* ---------- Home ---------- */
 function Home({cat}){
  const {cats,prods,ready,loading,error,reload}=cat
  const sorted=[...cats].sort((a,b)=>catRank(a)-catRank(b)||a.name.localeCompare(b.name))
  const countOf=id=>prods.filter(p=>p.category_id===id).length
- const news=prods.filter(p=>p.new_arrival).slice(0,4)
+ const news=inStockFirst(prods.filter(p=>p.new_arrival)).slice(0,4)
  return <>
   <section className="hero"><div className="wrap">
    <div>
@@ -189,7 +192,7 @@ function Store({cat,cart,add,chg,route}){
  const news=prods.filter(p=>p.new_arrival)
  const ql=q.trim().toLowerCase()
  const base=sel==='new'?news:prods.filter(p=>!sel||p.category_id===sel)
- const shown=base.filter(p=>!ql||p.name.toLowerCase().includes(ql))
+ const shown=inStockFirst(base.filter(p=>!ql||p.name.toLowerCase().includes(ql)))
  useEffect(()=>{setLimit(PAGE)},[sel,q])
  const sentinel=useRef(null)
  useEffect(()=>{
