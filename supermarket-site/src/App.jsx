@@ -98,9 +98,8 @@ function Problem({error,retry}){
   <div className="actions"><button onClick={retry}>Try again</button><a className="btn light" style={{padding:'10px 20px'}} href={`https://wa.me/${WA}`} target="_blank" rel="noopener">Order on WhatsApp</a></div></div>}
 
 /* ---------- product card ---------- */
-function ProductCard({p,add,qtyInCart}){
- const [sel,setSel]=useState(0),[ok,setOk]=useState(false),[bad,setBad]=useState(false)
- const maxSel=Math.max(0,p.stock-qtyInCart)
+function ProductCard({p,add,chg,qtyInCart}){
+ const [ok,setOk]=useState(false),[bad,setBad]=useState(false)
  const out=!p.available||p.stock<1
  return <div className="card">
   {p.discount>0&&<span className="badge">-{yen(p.discount)}</span>}
@@ -109,14 +108,11 @@ function ProductCard({p,add,qtyInCart}){
   <div className="nm">{p.name}</div>
   <div>{p.discount>0&&<span className="old">{yen(p.price)} </span>}<span className="price">{yen(unit(p))}</span></div>
   <small>Tax {p.tax}% extra{qtyInCart>0?` • ${qtyInCart} in basket`:''}</small>
-  {out?<button className="add" disabled>Sold out</button>:<>
-   <div className="stepper">
-    <button className="alt" aria-label="Less" onClick={()=>setSel(n=>Math.max(0,n-1))} disabled={sel<=0}>−</button>
-    <b>{sel}</b>
-    <button className="alt" aria-label="More" onClick={()=>setSel(n=>Math.min(maxSel,n+1))} disabled={sel>=maxSel}>+</button>
-   </div>
-   <button className="add" disabled={maxSel<1||sel<1} onClick={()=>{add(p,sel);setSel(0)}}>{maxSel<1?'Max in basket':'Add to basket'}</button>
-  </>}
+  {qtyInCart>0?<div className="stepper card-stepper">
+    <button className="alt" aria-label={`Remove one ${p.name} from basket`} onClick={()=>chg(p.id,-1)}>−</button>
+    <b aria-live="polite">{qtyInCart}</b>
+    <button className="alt" aria-label={`Add one ${p.name} to basket`} onClick={()=>add(p,1)} disabled={out||qtyInCart>=p.stock}>+</button>
+   </div>:<button className="add" disabled={out} onClick={()=>add(p,1)}>{out?'Sold out':'Add to basket'}</button>}
  </div>}
 
 /* ---------- category carousel ---------- */
@@ -184,7 +180,7 @@ function Home({cat}){
  </>}
 
 /* ---------- Store ---------- */
-function Store({cat,cart,add,route}){
+function Store({cat,cart,add,chg,route}){
  const {cats,prods,ready,loading,error,reload}=cat
  const [q,setQ]=useState(''),[limit,setLimit]=useState(PAGE)
  const sel=route.cat==='new'?'new':route.cat?Number(route.cat):null
@@ -222,7 +218,7 @@ function Store({cat,cart,add,route}){
       {error&&<div className="err" style={{marginBottom:12}}>Showing saved items — couldn't refresh. <a href="#/store" onClick={e=>{e.preventDefault();reload()}}>Retry</a></div>}
       {!k&&<div className="sub">{title} <span style={{color:'var(--muted)',fontWeight:500,fontSize:13}}>({shown.length})</span></div>}
       {!shown.length?<div className="state"><h3>Nothing found</h3><p>{ql?'Try a different word.':'No items in this category yet.'}</p></div>:
-       <div className="grid">{shown.slice(0,limit).map(p=><ProductCard key={p.id} p={p} add={add} qtyInCart={inCart(p.id)}/>)}</div>}
+       <div className="grid">{shown.slice(0,limit).map(p=><ProductCard key={p.id} p={p} add={add} chg={chg} qtyInCart={inCart(p.id)}/>)}</div>}
       {shown.length>limit&&<><div ref={sentinel} className="more"/><p style={{textAlign:'center'}}><button className="alt" onClick={()=>setLimit(l=>l+PAGE)}>Show more</button></p></>}
      </>}
    </section>
@@ -347,14 +343,18 @@ function Site({route}){
  useEffect(()=>{if(!cat.ready||cat.loading||cat.error)return;const ids=new Set(cat.prods.map(p=>p.id));setCart(c=>c.some(i=>!ids.has(i.id))?c.filter(i=>ids.has(i.id)):c)},[cat.ready,cat.loading,cat.error,cat.prods])
  useEffect(()=>{const f=()=>setShowTop(window.scrollY>500);addEventListener('scroll',f,{passive:true});return()=>removeEventListener('scroll',f)},[])
  useEffect(()=>{window.scrollTo(0,0)},[route.page,route.cat])
- const add=(p,n=1)=>setCart(c=>c.find(i=>i.id===p.id)?c.map(i=>i.id===p.id?{...i,qty:Math.min(i.qty+n,p.stock)}:i):[...c,{...p,qty:n}])
- const chg=(id,n)=>setCart(c=>c.map(i=>i.id===id?{...i,qty:i.qty+n}:i).filter(i=>i.qty>0))
+ const add=(p,n=1)=>setCart(c=>{
+  const existing=c.find(i=>i.id===p.id)
+  if(!p.available||p.stock<1||(existing&&existing.qty>=p.stock))return c
+  return existing?c.map(i=>i.id===p.id?{...i,stock:p.stock,qty:Math.min(i.qty+n,p.stock)}:i):[...c,{...p,qty:Math.min(n,p.stock)}]
+ })
+ const chg=(id,n)=>setCart(c=>c.map(i=>i.id===id?{...i,qty:n>0?Math.max(i.qty,Math.min(i.qty+n,i.stock)):i.qty+n}:i).filter(i=>i.qty>0))
  const close=useCallback(()=>setOpen(false),[])
  return <>
   <Header page={route.page} count={cart.reduce((a,i)=>a+i.qty,0)} openCart={()=>setOpen(true)}/>
   <main>
    {route.page==='home'&&<Home cat={cat}/>}
-   {route.page==='store'&&<><Guarantee/><Store cat={cat} cart={cart} add={add} route={route}/></>}
+   {route.page==='store'&&<><Guarantee/><Store cat={cat} cart={cart} add={add} chg={chg} route={route}/></>}
    {route.page==='contact'&&<Contact/>}
   </main>
   <Footer/>
