@@ -26,14 +26,15 @@ function buildWaMessage(o,no){
  const lines=o.items.map((i,n)=>`${n+1}. ${i.name}  x${i.qty}  @ ${yen(i.price)} = ${yen(i.price*i.qty)}`).join('\n')
  return `NEW ORDER ${no} - ${BRAND}\n\n`+
   `Items:\n${lines}\n\n`+
-  `Subtotal: ${yen(o.subtotal)}\nTax: ${yen(o.tax)}\nTotal: ${yen(o.total)}\n\n`+
+  `Subtotal: ${yen(o.subtotal)}\nTax: ${yen(o.tax)}\nPayment method: ${paymentLabel(o.payment_method)}\nCOD fee: ${yen(o.cod_fee||0)}\nTotal: ${yen(o.total)}\n\n`+
   `Customer: ${o.customer_name}\nMobile: ${o.phone}\n`+
   `Postal code: ${o.postal_code||'-'}\nDelivery address: ${o.address||'-'}\n`+
   `Delivery date: ${o.delivery_date||'-'}\nDelivery time: ${o.delivery_time||'-'}`+
   (o.order_note?`\n\nNote: ${o.order_note}`:'')
 }
 
-const blankForm={name:'',phone:'',address:'',delivery_date:'',delivery_time:'',postal1:'',postal2:'',note:''}
+const paymentLabel=m=>m==='COD'?'Cash on Delivery (COD)':m==='BANK_TRANSFER'?'Bank Transfer':'Not recorded'
+const blankForm={payment_method:'',name:'',phone:'',address:'',delivery_date:'',delivery_time:'',postal1:'',postal2:'',note:''}
 const TIME_SLOTS=['9-12','12-14','14-16','16-18','18-20','19-11']
 const PAGE=24
 
@@ -253,10 +254,11 @@ function Contact(){
 /* ---------- Basket drawer ---------- */
 function Basket({cart,setCart,chg,onClose}){
  const [f,setF]=useState(blankForm),[busy,setBusy]=useState(false),[err,setErr]=useState(''),[done,setDone]=useState(null)
- const t=calc(cart),set=k=>e=>setF(x=>({...x,[k]:e.target.value}))
+ const base=calc(cart),fee=f.payment_method==='COD'?390:0,t={...base,total:base.total+fee},set=k=>e=>setF(x=>({...x,[k]:e.target.value}))
  useEffect(()=>{const k=e=>e.key==='Escape'&&onClose();addEventListener('keydown',k);document.body.style.overflow='hidden';return()=>{removeEventListener('keydown',k);document.body.style.overflow=''}},[onClose])
  async function confirm(){
   setErr('')
+  if(!['COD','BANK_TRANSFER'].includes(f.payment_method))return setErr('Please select a payment method')
   if(!f.name.trim()||!f.phone.trim())return setErr('Name and mobile number are required')
   if(!/^\d{3}$/.test(f.postal1)||!/^\d{4}$/.test(f.postal2))return setErr('Please enter a valid postal code (3 digits + 4 digits)')
   if(!f.address.trim())return setErr('Please enter your delivery address')
@@ -267,7 +269,7 @@ function Basket({cart,setCart,chg,onClose}){
   if(wa)wa.document.write('<p style="font-family:sans-serif;text-align:center;margin-top:40vh">Placing your order...</p>')
   setBusy(true)
   try{
-   const {data,error}=await sb.rpc('place_order',{p_name:f.name,p_phone:f.phone,p_address:f.address,
+   const {data,error}=await sb.rpc('place_order_v29',{p_payment_method:f.payment_method,p_name:f.name,p_phone:f.phone,p_address:f.address,
     p_items:cart.map(i=>({name:i.name,price:unit(i),tax:i.tax,qty:i.qty})),p_sub:t.sub,p_tax:t.tax,p_total:t.total,
     p_delivery_date:f.delivery_date,p_delivery_time:f.delivery_time,p_postal_code:`${f.postal1}-${f.postal2}`,p_note:f.note})
    if(error)throw error
@@ -289,7 +291,9 @@ function Basket({cart,setCart,chg,onClose}){
     :<>
      {cart.map(i=><div className="ci" key={i.id}><span><b style={{fontSize:14}}>{i.name}</b><br/><small>{yen(unit(i))} × {i.qty}</small></span>
       <span className="stepper"><button className="alt" aria-label="Less" onClick={()=>chg(i.id,-1)}>−</button><b>{i.qty}</b><button className="alt" aria-label="More" onClick={()=>chg(i.id,1)} disabled={i.qty>=i.stock}>+</button></span></div>)}
+     <div className="form" style={{marginBottom:12}}><label htmlFor="payment-method"><b>Payment method (required)</b></label><select id="payment-method" required value={f.payment_method} onChange={set('payment_method')}><option value="">Select payment method</option><option value="COD">Cash on Delivery (COD) + ¥390</option><option value="BANK_TRANSFER">Bank Transfer</option></select></div>
      <div className="tot"><div className="row"><span>Subtotal</span><span>{yen(t.sub)}</span></div><div className="row"><span>Tax</span><span>{yen(t.tax)}</span></div>
+      {fee>0&&<div className="row"><span>COD fee</span><span>{yen(fee)}</span></div>}
       <div className="row"><b>Total</b><b style={{fontSize:18,color:'var(--g-dark)'}}>{yen(t.total)}</b></div></div>
      <div className="form">
       <input placeholder="Customer name" autoComplete="name" value={f.name} onChange={set('name')}/>
@@ -307,7 +311,7 @@ function Basket({cart,setCart,chg,onClose}){
        <select value={f.delivery_time} onChange={set('delivery_time')}><option value="">Select a time slot</option>{TIME_SLOTS.map(s=><option key={s} value={s}>{s}</option>)}</select></div>
       <textarea placeholder="Note for this order (optional)" rows={2} value={f.note} onChange={set('note')}/>
       {err&&<div className="err" role="alert">{err}</div>}
-      <button className="lg" disabled={busy} onClick={confirm}>{busy?'Placing order…':'Confirm order → WhatsApp'}</button>
+      <button className="lg" disabled={busy||!f.payment_method} onClick={confirm}>{busy?'Placing order…':'Confirm order → WhatsApp'}</button>
      </div></>}
    </div></aside></>}
 
@@ -572,7 +576,7 @@ function Admin(){
 
   {tab==='o'&&<table><thead><tr><th>Order</th><th>Customer</th><th>Items</th><th>Total</th><th>Status</th></tr></thead><tbody>{orders.map(o=><tr key={o.id}>
    <td><a href={'#/invoice/'+o.id} target="_blank" rel="noopener" style={{color:'var(--pink)',fontWeight:700,textDecoration:'underline',cursor:'pointer'}}>{orderNo(o)}</a></td>
-   <td>{o.customer_name}<br/><small>{o.phone}</small><br/><small>〒{o.postal_code||'-'} {o.address}</small><br/><small>Delivery: {o.delivery_date||'-'} {o.delivery_time||''}</small>{o.order_note&&<><br/><small>Note: {o.order_note}</small></>}</td>
+   <td>{o.customer_name}<br/><small>{o.phone}</small><br/><small>〒{o.postal_code||'-'} {o.address}</small><br/><small>Payment: {paymentLabel(o.payment_method)}{o.cod_fee>0?` (+${yen(o.cod_fee)})`:""}</small><br/><small>Delivery: {o.delivery_date||'-'} {o.delivery_time||''}</small>{o.order_note&&<><br/><small>Note: {o.order_note}</small></>}</td>
    <td>{o.items.map(i=>`${i.name} x${i.qty}`).join(', ')}</td><td>{yen(o.total)}</td>
    <td><select style={{borderColor:statusColor[o.status]}} value={o.status} onChange={async e=>{await sb.from('orders').update({status:e.target.value}).eq('id',o.id);load()}}>{['Pending','Confirmed','Delivered','Cancelled'].map(s=><option key={s}>{s}</option>)}</select></td></tr>)}</tbody></table>}
  </div>}
@@ -604,7 +608,7 @@ function Invoice(){
     <h1 style={{margin:0,letterSpacing:2,color:'#1d3d10'}}>INVOICE</h1>
     <div style={{marginTop:6,fontSize:14}}><b>Invoice No:</b> {no}</div>
     <div style={{fontSize:14}}><b>Date:</b> {date}</div>
-    <div style={{fontSize:14}}><b>Status:</b> {o.status}</div>
+    <div style={{fontSize:14}}><b>Status:</b> {o.status}</div><div style={{fontSize:14}}><b>Payment:</b> {paymentLabel(o.payment_method)}</div>
    </div>
   </div>
   <div style={{display:'flex',justifyContent:'space-between',marginBottom:24}}>
@@ -635,6 +639,7 @@ function Invoice(){
    <table style={{minWidth:260}}><tbody>
     <tr><td style={{padding:'4px 10px'}}>Subtotal</td><td style={{padding:'4px 10px',textAlign:'right'}}>{yen(o.subtotal)}</td></tr>
     <tr><td style={{padding:'4px 10px'}}>Tax</td><td style={{padding:'4px 10px',textAlign:'right'}}>{yen(o.tax)}</td></tr>
+    {o.cod_fee>0&&<tr><td style={{padding:"4px 10px"}}>COD fee</td><td style={{padding:"4px 10px",textAlign:"right"}}>{yen(o.cod_fee)}</td></tr>}
     <tr style={{borderTop:'2px solid #1d3d10',fontWeight:700,fontSize:17}}><td style={{padding:'8px 10px'}}>Total (JPY)</td><td style={{padding:'8px 10px',textAlign:'right'}}>{yen(o.total)}</td></tr>
    </tbody></table>
   </div>
