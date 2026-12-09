@@ -298,7 +298,7 @@ function Basket({cart,setCart,chg,onClose}){
      <div className="tot"><div className="row"><span>Subtotal</span><span>{yen(t.sub)}</span></div><div className="row"><span>Tax</span><span>{yen(t.tax)}</span></div>
       {fee>0&&<div className="row"><span>COD fee</span><span>{yen(fee)}</span></div>}
       <div className="row"><b>Total</b><b style={{fontSize:18,color:'var(--g-dark)'}}>{yen(t.total)}</b></div></div>
-     <p lang="si" style={{margin:"8px 0 14px",fontSize:13,lineHeight:1.65,color:"var(--g-dark)",fontWeight:500}}>ඔබ සිටිනා ස්ථානය අනුව Delivery Fee සහ Freezer Fee ඔබට Whatsapp හරහා දැනුම් දෙනු ලැබේ</p>
+     <p lang="si" style={{margin:"8px 0 14px",padding:"10px 12px",background:"#fff3cd",border:"1px solid #e5b94b",borderLeft:"4px solid #d49a16",borderRadius:8,fontSize:14,lineHeight:1.65,color:"#624400",fontWeight:700,overflowWrap:"anywhere"}}>ඔබ සිටිනා ස්ථානය අනුව Delivery Fee සහ Freezer Fee ඔබට Whatsapp හරහා දැනුම් දෙනු ලැබේ</p>
      <div className="form">
       <input placeholder="Customer name" autoComplete="name" value={f.name} onChange={set('name')}/>
       <input placeholder="Mobile number" inputMode="tel" autoComplete="tel" value={f.phone} onChange={set('phone')}/>
