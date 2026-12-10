@@ -6,9 +6,10 @@ const WA=import.meta.env.VITE_WHATSAPP_NUMBER||'817086901215'
 const BRAND='Sena Kade'
 // Fill these in to show them on the Contact page (empty ones are hidden)
 const CONTACT={address:'Shizuoka, Japan',email:'',hours:'',instagram:'',facebook:''}
-const yen=n=>new Intl.NumberFormat('ja-JP',{style:'currency',currency:'JPY'}).format(n)
+const yen=n=>new Intl.NumberFormat('ja-JP',{style:'currency',currency:'JPY',minimumFractionDigits:2,maximumFractionDigits:2}).format(n)
 const unit=p=>Math.max(0,Math.round(p.price-(p.discount||0)))
-const calc=it=>{let sub=0,tax=0;it.forEach(i=>{const l=unit(i)*i.qty;sub+=l;tax+=Math.round(l*i.tax/100)});return{sub,tax,total:sub+tax}}
+const TAX_RATE=8
+const calc=it=>{const sub=it.reduce((sum,i)=>sum+unit(i)*i.qty,0);const tax=sub*TAX_RATE/100;return{sub,tax,total:(sub*100+sub*TAX_RATE)/100}}
 const orderNo=o=>'SO-'+new Date(o.created_at).getFullYear()+'-'+String(o.id).padStart(4,'0')
 const catKind=n=>{const s=String(n||'').trim().toLowerCase();return /^offers?$/.test(s)?'offers':/^vegetables?$/.test(s)?'veg':''}
 const catRank=c=>({offers:0,veg:1}[catKind(c.name)]??2)
@@ -108,7 +109,7 @@ function ProductCard({p,add,chg,qtyInCart}){
   {p.image_url&&!bad?<div className="im"><img className={ok?'ok':''} src={p.image_url} alt={p.name} loading="lazy" decoding="async" width="300" height="300" onLoad={()=>setOk(true)} onError={()=>setBad(true)}/></div>:<div className="im ph" aria-hidden="true">🍃</div>}
   <div className="nm">{p.name}</div>
   <div>{p.discount>0&&<span className="old">{yen(p.price)} </span>}<span className="price">{yen(unit(p))}</span></div>
-  <small>Tax {p.tax}% extra{qtyInCart>0?` • ${qtyInCart} in basket`:''}</small>
+  <small>Tax {TAX_RATE}% extra{qtyInCart>0?` • ${qtyInCart} in basket`:''}</small>
   {qtyInCart>0?<div className="stepper card-stepper">
     <button className="alt" aria-label={`Remove one ${p.name} from basket`} onClick={()=>chg(p.id,-1)}>−</button>
     <b aria-live="polite">{qtyInCart}</b>
@@ -257,7 +258,7 @@ function Contact(){
 /* ---------- Basket drawer ---------- */
 function Basket({cart,setCart,chg,onClose}){
  const [f,setF]=useState(blankForm),[busy,setBusy]=useState(false),[err,setErr]=useState(''),[done,setDone]=useState(null)
- const base=calc(cart),fee=f.payment_method==='COD'?390:0,t={...base,total:base.total+fee},set=k=>e=>setF(x=>({...x,[k]:e.target.value}))
+ const base=calc(cart),fee=f.payment_method==='COD'?390:0,t={...base,total:(Math.round(base.total*100)+fee*100)/100},set=k=>e=>setF(x=>({...x,[k]:e.target.value}))
  useEffect(()=>{const k=e=>e.key==='Escape'&&onClose();addEventListener('keydown',k);document.body.style.overflow='hidden';return()=>{removeEventListener('keydown',k);document.body.style.overflow=''}},[onClose])
  async function confirm(){
   setErr('')
@@ -272,8 +273,8 @@ function Basket({cart,setCart,chg,onClose}){
   if(wa)wa.document.write('<p style="font-family:sans-serif;text-align:center;margin-top:40vh">Placing your order...</p>')
   setBusy(true)
   try{
-   const {data,error}=await sb.rpc('place_order_v29',{p_payment_method:f.payment_method,p_name:f.name,p_phone:f.phone,p_address:f.address,
-    p_items:cart.map(i=>({name:i.name,price:unit(i),tax:i.tax,qty:i.qty})),p_sub:t.sub,p_tax:t.tax,p_total:t.total,
+   const {data,error}=await sb.rpc('place_order_v35',{p_payment_method:f.payment_method,p_name:f.name,p_phone:f.phone,p_address:f.address,
+    p_items:cart.map(i=>({name:i.name,price:unit(i),tax:TAX_RATE,qty:i.qty})),p_sub:t.sub,p_tax:t.tax,p_total:t.total,
     p_delivery_date:f.delivery_date,p_delivery_time:f.delivery_time,p_postal_code:`${f.postal1}-${f.postal2}`,p_note:f.note})
    if(error)throw error
    const no=orderNo(data)
@@ -371,7 +372,7 @@ function Site({route}){
   {open&&<Basket cart={cart} setCart={setCart} chg={chg} onClose={close}/>}
  </>}
 
-const blank={name:'',price:0,tax:10,discount:0,available:true,new_arrival:false,stock:0,category_id:'',description:'',sku:'',image_url:''}
+const blank={name:'',price:0,tax:TAX_RATE,discount:0,available:true,new_arrival:false,stock:0,category_id:'',description:'',sku:'',image_url:''}
 const statusColor={Pending:'#f6a21e',Confirmed:'#3d7a1c',Delivered:'#1d3d10',Cancelled:'#d7263d'}
 
 function Admin(){
@@ -385,7 +386,7 @@ function Admin(){
  const load=()=>{sb.from('categories').select('*').order('name').then(r=>setCats(r.data||[]));sb.from('products').select('*').order('id',{ascending:false}).then(r=>setProds(r.data||[]));sb.from('orders').select('*').order('id',{ascending:false}).then(r=>setOrders(r.data||[]))}
  useEffect(()=>{if(user)load()},[user])
  async function login(){const {data,error}=await sb.auth.signInWithPassword({email:em,password:pw});error?alert(error.message):setUser(data.user)}
- async function save(){const {id,created_at,...row}=p;row.category_id=row.category_id||null
+ async function save(){const {id,created_at,...row}=p;row.category_id=row.category_id||null;row.tax=TAX_RATE
   const r=id?await sb.from('products').update(row).eq('id',id):await sb.from('products').insert(row)
   if(r.error)return alert(r.error.message);setP(blank);load()}
  async function quick(x,field,value){await sb.from('products').update({[field]:value}).eq('id',x.id);load()}
@@ -395,7 +396,7 @@ function Admin(){
    'Product ID':x.product_code||'',
    'Item Name':x.name,
    'Price (JPY)':x.price,
-   'Tax %':x.tax,
+   'Tax %':TAX_RATE,
    'Discount (JPY)':x.discount||0,
    'Stock':x.stock,
    'Category':cats.find(c=>c.id===x.category_id)?.name||'',
@@ -439,7 +440,7 @@ function Admin(){
      updates.push({id:m.id,upd:{
       name:name||m.name,
       price:numv(row,'Price (JPY)',m.price,line),
-      tax:numv(row,'Tax %',m.tax,line),
+      tax:TAX_RATE,
       discount:numv(row,'Discount (JPY)',m.discount||0,line),
       stock:numv(row,'Stock',m.stock,line),
       category_id:catName&&cat?cat.id:m.category_id,
@@ -447,7 +448,7 @@ function Admin(){
     }else{
      creates.push({name,
       price:numv(row,'Price (JPY)',0,line),
-      tax:numv(row,'Tax %',10,line),
+      tax:TAX_RATE,
       discount:numv(row,'Discount (JPY)',0,line),
       stock:numv(row,'Stock',0,line),
       category_id:cat?cat.id:null,available:availv(row,true,line),new_arrival:false})
@@ -494,7 +495,7 @@ function Admin(){
 
  const low=prods.filter(x=>x.stock<=3)
  const todays=orders.filter(o=>isToday(o.created_at))
- const todaySales=todays.reduce((a,o)=>a+o.total,0)
+ const todaySales=todays.reduce((a,o)=>a+Number(o.total),0)
  const pshown=prods.filter(x=>x.name.toLowerCase().includes(pq.toLowerCase()))
 
  return <div style={{padding:16,maxWidth:1200,margin:'0 auto'}}>
@@ -527,7 +528,7 @@ function Admin(){
     {p.id?<b style={{color:'var(--pink)'}}>{p.product_code||'-'}</b>:<i style={{color:'var(--muted)'}}>Auto-generated after you add the product</i>}</div>
    <div><small style={{fontWeight:700,color:'var(--navy)'}}>Item name</small><input placeholder="e.g. Araliya Sudu Kekulu - 5Kg" value={p.name} onChange={e=>setP({...p,name:e.target.value})}/></div>
    <div><small style={{fontWeight:700,color:'var(--navy)'}}>Price (JPY)</small><input type="number" value={p.price} onChange={num('price')}/></div>
-   <div><small style={{fontWeight:700,color:'var(--navy)'}}>Tax %</small><input type="number" value={p.tax} onChange={num('tax')}/></div>
+   <div><small style={{fontWeight:700,color:'var(--navy)'}}>Tax %</small><input type="number" value={TAX_RATE} readOnly/></div>
    <div><small style={{fontWeight:700,color:'var(--navy)'}}>Discount (¥ amount off)</small><input type="number" value={p.discount} onChange={num('discount')}/></div>
    <div><small style={{fontWeight:700,color:'var(--navy)'}}>Stock quantity</small><input type="number" value={p.stock} onChange={num('stock')}/></div>
    <div><small style={{fontWeight:700,color:'var(--navy)'}}>Category</small>
