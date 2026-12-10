@@ -294,7 +294,6 @@ function Basket({cart,setCart,chg,onClose}){
     :<>
      {cart.map(i=><div className="ci" key={i.id}><span><b style={{fontSize:14}}>{i.name}</b><br/><small>{yen(unit(i))} × {i.qty}</small></span>
       <span className="stepper"><button className="alt" aria-label="Less" onClick={()=>chg(i.id,-1)}>−</button><b>{i.qty}</b><button className="alt" aria-label="More" onClick={()=>chg(i.id,1)} disabled={i.qty>=i.stock}>+</button></span></div>)}
-     <div className="form" style={{marginBottom:12}}><label htmlFor="payment-method"><b>Payment method (required)</b></label><select id="payment-method" required value={f.payment_method} onChange={set('payment_method')}><option value="">Select payment method</option><option value="COD">Cash on Delivery (COD) + ¥390</option><option value="BANK_TRANSFER">Bank Transfer</option></select></div>
      <div className="tot"><div className="row"><span>Subtotal</span><span>{yen(t.sub)}</span></div><div className="row"><span>Tax</span><span>{yen(t.tax)}</span></div>
       {fee>0&&<div className="row"><span>COD fee</span><span>{yen(fee)}</span></div>}
       <div className="row"><b>Total</b><b style={{fontSize:18,color:'var(--g-dark)'}}>{yen(t.total)}</b></div></div>
@@ -313,6 +312,7 @@ function Basket({cart,setCart,chg,onClose}){
        <input type="date" min={new Date().toISOString().slice(0,10)} value={f.delivery_date} onChange={set('delivery_date')}/></div>
       <div><small style={{fontWeight:600,color:'var(--g-dark)'}}>Delivery time slot</small>
        <select value={f.delivery_time} onChange={set('delivery_time')}><option value="">Select a time slot</option>{TIME_SLOTS.map(s=><option key={s} value={s}>{s}</option>)}</select></div>
+      <div><label htmlFor="payment-method"><b>Payment method (required)</b></label><select id="payment-method" required value={f.payment_method} onChange={set('payment_method')}><option value="">Select payment method</option><option value="COD">Cash on Delivery (COD) + ¥390</option><option value="BANK_TRANSFER">Bank Transfer</option></select></div>
       <textarea placeholder="Note for this order (optional)" rows={2} value={f.note} onChange={set('note')}/>
       {err&&<div className="err" role="alert">{err}</div>}
       <button className="lg" disabled={busy||!f.payment_method} onClick={confirm}>{busy?'Placing order…':'Confirm order → WhatsApp'}</button>
