@@ -35,6 +35,7 @@ function buildWaMessage(o,no){
 }
 
 const paymentLabel=m=>m==='COD'?'Cash on Delivery (COD)':m==='BANK_TRANSFER'?'Bank Transfer':'Not recorded'
+const earliestDeliveryDate=(now=new Date())=>{const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(now);const get=k=>Number(parts.find(p=>p.type===k).value);return new Date(Date.UTC(get('year'),get('month')-1,get('day')+2)).toISOString().slice(0,10)}
 const blankForm={payment_method:'',name:'',phone:'',address:'',delivery_date:'',delivery_time:'',postal1:'',postal2:'',note:''}
 const TIME_SLOTS=['9-12','12-14','14-16','16-18','18-20','19-11']
 const PAGE=24
@@ -267,6 +268,7 @@ function Basket({cart,setCart,chg,onClose}){
   if(!/^\d{3}$/.test(f.postal1)||!/^\d{4}$/.test(f.postal2))return setErr('Please enter a valid postal code (3 digits + 4 digits)')
   if(!f.address.trim())return setErr('Please enter your delivery address')
   if(!f.delivery_date)return setErr('Please choose a delivery date')
+  if(f.delivery_date<earliestDeliveryDate())return setErr('Delivery is available from '+earliestDeliveryDate())
   if(!f.delivery_time)return setErr('Please choose a delivery time slot')
   // iOS Safari: open the window synchronously inside the click, BEFORE any await
   const wa=window.open('','_blank')
@@ -310,7 +312,7 @@ function Basket({cart,setCart,chg,onClose}){
        </div></div>
       <textarea placeholder="Delivery address" rows={2} value={f.address} onChange={set('address')}/>
       <div><small style={{fontWeight:600,color:'var(--g-dark)'}}>Delivery date</small>
-       <input type="date" min={new Date().toISOString().slice(0,10)} value={f.delivery_date} onChange={set('delivery_date')}/></div>
+       <input type="date" min={earliestDeliveryDate()} value={f.delivery_date} onChange={set('delivery_date')}/></div>
       <div><small style={{fontWeight:600,color:'var(--g-dark)'}}>Delivery time slot</small>
        <select value={f.delivery_time} onChange={set('delivery_time')}><option value="">Select a time slot</option>{TIME_SLOTS.map(s=><option key={s} value={s}>{s}</option>)}</select></div>
       <div><label htmlFor="payment-method"><b>Payment method (required)</b></label><select id="payment-method" required value={f.payment_method} onChange={set('payment_method')}><option value="">Select payment method</option><option value="COD">Cash on Delivery (COD) + ¥390</option><option value="BANK_TRANSFER">Bank Transfer</option></select></div>
