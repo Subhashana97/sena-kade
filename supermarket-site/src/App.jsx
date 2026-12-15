@@ -415,6 +415,7 @@ function Admin(){
  const [user,setUser]=useState(null),[em,setEm]=useState(''),[pw,setPw]=useState(''),[tab,setTab]=useState('d')
  const [cats,setCats]=useState([]),[prods,setProds]=useState([]),[orders,setOrders]=useState([]),[p,setP]=useState(blank),[cn,setCn]=useState(''),[pq,setPq]=useState('')
  const [parentId,setParentId]=useState('')
+ const [subName,setSubName]=useState('')
  const [snowOn,setSnowOn]=useState(false)
  useEffect(()=>{if(user)sb.from('site_settings').select('value').eq('key','snow').maybeSingle().then(r=>setSnowOn(r.data?.value==='on'))},[user])
  async function toggleSnow(){const v=snowOn?'off':'on';const r=await sb.from('site_settings').upsert({key:'snow',value:v});if(r.error)return alert('Could not save: '+r.error.message+'\n\nRun add-snow-setting.sql in Supabase first.');setSnowOn(!snowOn);try{localStorage.snow_v1=v}catch{}}
@@ -601,7 +602,11 @@ function Admin(){
      <button className="del" onClick={async()=>{if(confirm('Delete this product?')){await sb.from('products').delete().eq('id',x.id);load()}}}>Delete</button>
     </div></td></tr>)}</tbody></table></>}
 
-  {tab==='c'&&<><div className="row kv" style={{justifyContent:'flex-start'}}><select value={parentId} onChange={e=>setParentId(e.target.value)}><option value="">Main category</option>{cats.filter(c=>c.parent_id==null).map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select><input placeholder={parentId?"New subcategory":"New category"} value={cn} onChange={e=>setCn(e.target.value)}/><button onClick={async()=>{if(!cn.trim())return;const r=await sb.from('categories').insert({name:cn.trim(),parent_id:parentId?Number(parentId):null});if(r.error)return alert(r.error.message);setCn('');load()}}>{parentId?'Add subcategory':'Add category'}</button></div>
+  {tab==='c'&&<>
+   <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,280px),1fr))',gap:16,marginBottom:16}}>
+    <div style={{border:'1px solid var(--line)',borderRadius:12,padding:16}}><h3>Add Main Category</h3><div style={{display:'grid',gap:8}}><input placeholder="Main category name" value={cn} onChange={e=>setCn(e.target.value)}/><button disabled={!cn.trim()} onClick={async()=>{if(!cn.trim())return;const r=await sb.from('categories').insert({name:cn.trim(),parent_id:null});if(r.error)return alert(r.error.message);setCn('');load()}}>Add Main Category</button></div></div>
+    <div style={{border:'1px solid var(--line)',borderRadius:12,padding:16}}><h3>Add Subcategory</h3><div style={{display:'grid',gap:8}}><select value={parentId} onChange={e=>setParentId(e.target.value)}><option value="">Select main category</option>{cats.filter(c=>c.parent_id==null).map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select><input placeholder="Subcategory name" value={subName} onChange={e=>setSubName(e.target.value)}/><button disabled={!subName.trim()||!cats.some(c=>c.parent_id==null&&String(c.id)===parentId)} onClick={async()=>{const parent=cats.find(c=>c.parent_id==null&&String(c.id)===parentId);if(!parent||!subName.trim())return;const r=await sb.from('categories').insert({name:subName.trim(),parent_id:parent.id});if(r.error)return alert(r.error.message);setSubName('');load()}}>Add Subcategory</button></div></div>
+   </div>
    <div className="admin-scroll"><table><tbody>{cats.filter(c=>c.parent_id==null).flatMap(c=>[c,...cats.filter(a=>a.parent_id===c.id)]).map(c=><tr key={c.id}>
     <td style={{width:76}}>{c.image_url?<img src={c.image_url} alt="" width="64" height="64" style={{objectFit:'cover',borderRadius:10,display:'block'}}/>:<div style={{width:64,height:64,borderRadius:10,background:'var(--tint)',display:'flex',alignItems:'center',justifyContent:'center',fontSize:12,color:'var(--muted)'}}>No photo</div>}</td>
     <td>{ecId===c.id?<input value={ecName} onChange={e=>setEcName(e.target.value)} style={{width:'100%'}}/>:<span>{c.parent_id!=null?'↳ ':''}{c.name}{c.parent_id!=null&&<small> (subcategory)</small>}</span>}</td>
