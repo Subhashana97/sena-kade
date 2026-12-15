@@ -1,4 +1,4 @@
-import {useCallback,useEffect,useRef,useState} from 'react'
+import {Fragment,useCallback,useEffect,useRef,useState} from 'react'
 import {createClient} from '@supabase/supabase-js'
 import logo from './assets/logo.webp'
 const sb=createClient(import.meta.env.VITE_SUPABASE_URL,import.meta.env.VITE_SUPABASE_ANON_KEY)
@@ -56,7 +56,8 @@ function useCatalog(enabled){
  },[])
  useEffect(()=>{if(enabled)load()},[enabled,load])
  // categories switched OFF in admin are hidden together with their items
- const cats=(data?.cats||[]).filter(c=>c.active!==false)
+ const allCats=data?.cats||[]
+ const cats=allCats.filter(c=>c.active!==false&&(c.parent_id==null||allCats.some(a=>a.id===c.parent_id&&a.active!==false)))
  const ok=new Set(cats.map(c=>c.id))
  const prods=(data?.prods||[]).filter(p=>p.category_id==null||ok.has(p.category_id))
  return {cats,prods,ready:!!data,loading:st.loading,error:st.error,reload:load}
@@ -130,8 +131,8 @@ const inStockFirst=items=>[...items].sort((a,b)=>stockRank(a)-stockRank(b))
 /* ---------- Home ---------- */
 function Home({cat}){
  const {cats,prods,ready,loading,error,reload}=cat
- const sorted=[...cats].sort((a,b)=>catRank(a)-catRank(b)||a.name.localeCompare(b.name))
- const countOf=id=>prods.filter(p=>p.category_id===id).length
+ const sorted=cats.filter(c=>c.parent_id==null).sort((a,b)=>catRank(a)-catRank(b)||a.name.localeCompare(b.name))
+ const countOf=id=>prods.filter(p=>p.category_id===id||cats.some(c=>c.parent_id===id&&c.id===p.category_id)).length
  const news=inStockFirst(prods.filter(p=>p.new_arrival)).slice(0,4)
  return <>
   <section className="hero"><div className="wrap">
@@ -190,10 +191,10 @@ function Store({cat,cart,add,chg,route}){
  const {cats,prods,ready,loading,error,reload}=cat
  const [q,setQ]=useState(''),[limit,setLimit]=useState(PAGE)
  const sel=route.cat==='new'?'new':route.cat?Number(route.cat):null
- const sorted=[...cats].sort((a,b)=>catRank(a)-catRank(b)||a.name.localeCompare(b.name))
+ const sorted=cats.filter(c=>c.parent_id==null).sort((a,b)=>catRank(a)-catRank(b)||a.name.localeCompare(b.name))
  const news=prods.filter(p=>p.new_arrival)
  const ql=q.trim().toLowerCase()
- const base=sel==='new'?news:prods.filter(p=>!sel||p.category_id===sel)
+ const base=sel==='new'?news:prods.filter(p=>!sel||p.category_id===sel||cats.some(c=>c.parent_id===sel&&c.id===p.category_id))
  const shown=inStockFirst(base.filter(p=>!ql||p.name.toLowerCase().includes(ql)))
  useEffect(()=>{setLimit(PAGE)},[sel,q])
  const sentinel=useRef(null)
@@ -204,6 +205,8 @@ function Store({cat,cart,add,chg,route}){
  },[shown.length,limit])
  const inCart=id=>(cart.find(i=>i.id===id)||{}).qty||0
  const cur=typeof sel==='number'?cats.find(c=>c.id===sel):null,k=cur&&catKind(cur.name)
+ const parent=cur?.parent_id??cur?.id
+ const children=cats.filter(c=>c.parent_id===parent&&parent!=null)
  const go=v=>{location.hash=v==null?'#/store':'#/store/'+v;setQ('')}
  const title=sel==='new'?'New arrivals':cur?cur.name:'All items'
  return <div className="wrap">
@@ -212,9 +215,10 @@ function Store({cat,cart,add,chg,route}){
    <aside className="side" aria-label="Categories">
     <button className={!sel?'on':''} onClick={()=>go(null)}>All items</button>
     {news.length>0&&<button className={sel==='new'?'on':''} onClick={()=>go('new')}>New arrivals</button>}
-    {sorted.map(c=>{const kk=catKind(c.name);return <button key={c.id} className={(sel===c.id?'on ':'')+(kk?'hot '+kk:'')} onClick={()=>go(c.id)}>{c.name}{kk==='offers'&&<span className="tag">HOT</span>}{kk==='veg'&&<span className="tag">FRESH</span>}</button>})}
+    {sorted.map(c=>{const kk=catKind(c.name);return <button key={c.id} className={((sel===c.id||cur?.parent_id===c.id)?'on ':'')+(kk?'hot '+kk:'')} onClick={()=>go(c.id)}>{c.name}{kk==='offers'&&<span className="tag">HOT</span>}{kk==='veg'&&<span className="tag">FRESH</span>}</button>})}
    </aside>
    <section>
+    {children.length>0&&<div style={{display:'flex',flexWrap:'wrap',gap:8,marginBottom:12}}><button className={sel===parent?'':'alt'} onClick={()=>go(parent)}>All {cats.find(c=>c.id===parent)?.name}</button>{children.map(c=><button key={c.id} className={sel===c.id?'':'alt'} onClick={()=>go(c.id)}>{c.name}</button>)}</div>}
     <div className="search"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
      <input type="search" placeholder="Search items..." value={q} onChange={e=>setQ(e.target.value)} aria-label="Search items"/></div>
     {k&&!cur.image_url&&<div className={'cat-banner '+k}>{cur.name}</div>}
@@ -374,6 +378,7 @@ function Site({route}){
   {open&&<Basket cart={cart} setCart={setCart} chg={chg} onClose={close}/>}
  </>}
 
+const categoryPath=(cats,c)=>!c?'':c.parent_id==null?c.name:`${cats.find(a=>a.id===c.parent_id)?.name||''} / ${c.name}`
 const blank={name:'',price:0,tax:TAX_RATE,discount:0,available:true,new_arrival:false,stock:0,category_id:'',description:'',sku:'',image_url:''}
 const statusColor={Pending:'#f6a21e',Confirmed:'#3d7a1c',Delivered:'#1d3d10',Cancelled:'#d7263d'}
 
@@ -409,6 +414,7 @@ function OrderPreview({o,open,toggle}){return <><tr><td><a href={'#/invoice/'+o.
 function Admin(){
  const [user,setUser]=useState(null),[em,setEm]=useState(''),[pw,setPw]=useState(''),[tab,setTab]=useState('d')
  const [cats,setCats]=useState([]),[prods,setProds]=useState([]),[orders,setOrders]=useState([]),[p,setP]=useState(blank),[cn,setCn]=useState(''),[pq,setPq]=useState('')
+ const [parentId,setParentId]=useState('')
  const [snowOn,setSnowOn]=useState(false)
  useEffect(()=>{if(user)sb.from('site_settings').select('value').eq('key','snow').maybeSingle().then(r=>setSnowOn(r.data?.value==='on'))},[user])
  async function toggleSnow(){const v=snowOn?'off':'on';const r=await sb.from('site_settings').upsert({key:'snow',value:v});if(r.error)return alert('Could not save: '+r.error.message+'\n\nRun add-snow-setting.sql in Supabase first.');setSnowOn(!snowOn);try{localStorage.snow_v1=v}catch{}}
@@ -430,7 +436,7 @@ function Admin(){
    'Tax %':TAX_RATE,
    'Discount (JPY)':x.discount||0,
    'Stock':x.stock,
-   'Category':cats.find(c=>c.id===x.category_id)?.name||'',
+   'Category':categoryPath(cats,cats.find(c=>c.id===x.category_id)),
    'Available':x.available?'Yes':'No'
   }))
   const ws=XLSX.utils.json_to_sheet(rows)
@@ -461,7 +467,7 @@ function Admin(){
     const name=String(row['Item Name']??'').trim()
     if(!code&&!name)return
     const catName=String(row['Category']??'').trim()
-    const cat=catName?dbCats.find(c=>c.name.trim().toLowerCase()===catName.toLowerCase()):null
+    const cat=catName?dbCats.find(c=>categoryPath(dbCats,c).toLowerCase()===catName.toLowerCase()):null
     if(catName&&!cat)warns.push(`Row ${line}: category "${catName}" does not exist${code?' (category left as it was)':' (new product will have no category)'}`)
     if(code){
      const m=dbProds.find(x=>(x.product_code||'').trim().toLowerCase()===code.toLowerCase())
@@ -564,7 +570,7 @@ function Admin(){
    <div><small style={{fontWeight:700,color:'var(--navy)'}}>Discount (¥ amount off)</small><input type="number" value={p.discount} onChange={num('discount')}/></div>
    <div><small style={{fontWeight:700,color:'var(--navy)'}}>Stock quantity</small><input type="number" value={p.stock} onChange={num('stock')}/></div>
    <div><small style={{fontWeight:700,color:'var(--navy)'}}>Category</small>
-    <select value={p.category_id||''} onChange={e=>setP({...p,category_id:e.target.value?Number(e.target.value):''})}><option value="">No category</option>{cats.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
+    <select value={p.category_id||''} onChange={e=>setP({...p,category_id:e.target.value?Number(e.target.value):''})}><option value="">No category</option>{cats.filter(c=>c.parent_id==null).map(c=><Fragment key={c.id}><option value={c.id}>{c.name}</option>{cats.filter(a=>a.parent_id===c.id).map(a=><option key={a.id} value={a.id}>{c.name} / {a.name}</option>)}</Fragment>)}</select></div>
    <div><small style={{fontWeight:700,color:'var(--navy)'}}>SKU / barcode</small><input value={p.sku||''} onChange={e=>setP({...p,sku:e.target.value})}/></div>
    <div><small style={{fontWeight:700,color:'var(--navy)'}}>Description</small><textarea value={p.description||''} onChange={e=>setP({...p,description:e.target.value})}/></div>
    <label><input type="checkbox" checked={p.available} onChange={e=>setP({...p,available:e.target.checked})}/> Available</label>
@@ -595,10 +601,10 @@ function Admin(){
      <button className="del" onClick={async()=>{if(confirm('Delete this product?')){await sb.from('products').delete().eq('id',x.id);load()}}}>Delete</button>
     </div></td></tr>)}</tbody></table></>}
 
-  {tab==='c'&&<><div className="row kv" style={{justifyContent:'flex-start'}}><input placeholder="New category" value={cn} onChange={e=>setCn(e.target.value)}/><button onClick={async()=>{if(!cn)return;const r=await sb.from('categories').insert({name:cn});if(r.error)return alert(r.error.message);setCn('');load()}}>Add category</button></div>
-   <div className="admin-scroll"><table><tbody>{cats.map(c=><tr key={c.id}>
+  {tab==='c'&&<><div className="row kv" style={{justifyContent:'flex-start'}}><select value={parentId} onChange={e=>setParentId(e.target.value)}><option value="">Main category</option>{cats.filter(c=>c.parent_id==null).map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select><input placeholder={parentId?"New subcategory":"New category"} value={cn} onChange={e=>setCn(e.target.value)}/><button onClick={async()=>{if(!cn.trim())return;const r=await sb.from('categories').insert({name:cn.trim(),parent_id:parentId?Number(parentId):null});if(r.error)return alert(r.error.message);setCn('');load()}}>{parentId?'Add subcategory':'Add category'}</button></div>
+   <div className="admin-scroll"><table><tbody>{cats.filter(c=>c.parent_id==null).flatMap(c=>[c,...cats.filter(a=>a.parent_id===c.id)]).map(c=><tr key={c.id}>
     <td style={{width:76}}>{c.image_url?<img src={c.image_url} alt="" width="64" height="64" style={{objectFit:'cover',borderRadius:10,display:'block'}}/>:<div style={{width:64,height:64,borderRadius:10,background:'var(--tint)',display:'flex',alignItems:'center',justifyContent:'center',fontSize:12,color:'var(--muted)'}}>No photo</div>}</td>
-    <td>{ecId===c.id?<input value={ecName} onChange={e=>setEcName(e.target.value)} style={{width:'100%'}}/>:c.name}</td>
+    <td>{ecId===c.id?<input value={ecName} onChange={e=>setEcName(e.target.value)} style={{width:'100%'}}/>:<span>{c.parent_id!=null?'↳ ':''}{c.name}{c.parent_id!=null&&<small> (subcategory)</small>}</span>}</td>
     <td><div className="actions">
      {ecId===c.id?<>
       <button className="ghost alt" onClick={async()=>{if(!ecName.trim())return alert('Category name required');const r=await sb.from('categories').update({name:ecName.trim()}).eq('id',c.id);if(r.error)return alert(r.error.message);setEcId(null);load()}}>Save</button>
@@ -608,7 +614,7 @@ function Admin(){
       <label className="ghost alt" style={{display:'inline-flex',alignItems:'center',padding:'4px 8px',cursor:'pointer',margin:0,border:'1px solid var(--line)',borderRadius:10,fontWeight:600,fontSize:13}}>{c.image_url?'Change photo':'Add photo'}<input type="file" accept="image/*" style={{display:'none'}} onChange={e=>catPhoto(c,e)}/></label>
       {c.image_url&&<button className="ghost alt" onClick={async()=>{const r=await sb.from('categories').update({image_url:null}).eq('id',c.id);if(r.error)return alert(r.error.message);load()}}>Remove photo</button>}
       <button className="ghost alt" onClick={()=>{setEcId(c.id);setEcName(c.name)}}>Rename</button>
-      <button className="del" onClick={async()=>{if(confirm('Delete category? Its items stay, uncategorised.')){await sb.from('categories').delete().eq('id',c.id);load()}}}>Delete</button></>}
+      <button className="del" onClick={async()=>{if(confirm('Delete category? Its items stay, uncategorised.')){const r=await sb.from('categories').delete().eq('id',c.id);if(r.error)return alert(r.error.message);load()}}}>Delete</button></>}
     </div></td></tr>)}</tbody></table></div></>}
 
   {tab==='o'&&<table><thead><tr><th>Order</th><th>Customer</th><th>Items</th><th>Total</th><th>Status</th></tr></thead><tbody>{orders.map(o=><tr key={o.id}>
