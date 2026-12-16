@@ -189,7 +189,7 @@ function Home({cat}){
 /* ---------- Store ---------- */
 function Store({cat,cart,add,chg,route}){
  const {cats,prods,ready,loading,error,reload}=cat
- const [q,setQ]=useState(''),[limit,setLimit]=useState(PAGE)
+ const [q,setQ]=useState(''),[limit,setLimit]=useState(PAGE),[showAll,setShowAll]=useState(false)
  const sel=route.cat==='new'?'new':route.cat?Number(route.cat):null
  const sorted=cats.filter(c=>c.parent_id==null).sort((a,b)=>catRank(a)-catRank(b)||a.name.localeCompare(b.name))
  const news=prods.filter(p=>p.new_arrival)
@@ -197,6 +197,7 @@ function Store({cat,cart,add,chg,route}){
  const base=sel==='new'?news:prods.filter(p=>!sel||p.category_id===sel||cats.some(c=>c.parent_id===sel&&c.id===p.category_id))
  const shown=inStockFirst(base.filter(p=>!ql||p.name.toLowerCase().includes(ql)))
  useEffect(()=>{setLimit(PAGE)},[sel,q])
+ useEffect(()=>{setShowAll(false);setQ('')},[sel])
  const sentinel=useRef(null)
  useEffect(()=>{
   const el=sentinel.current;if(!el||!('IntersectionObserver' in window))return
@@ -207,7 +208,8 @@ function Store({cat,cart,add,chg,route}){
  const cur=typeof sel==='number'?cats.find(c=>c.id===sel):null,k=cur&&catKind(cur.name)
  const parent=cur?.parent_id??cur?.id
  const children=cats.filter(c=>c.parent_id===parent&&parent!=null)
- const go=v=>{location.hash=v==null?'#/store':'#/store/'+v;setQ('')}
+ const chooseChild=cur&&cur.parent_id==null&&children.length>0&&!showAll&&!ql
+ const go=v=>{setShowAll(false);location.hash=v==null?'#/store':'#/store/'+v;setQ('');window.scrollTo(0,0)}
  const title=sel==='new'?'New arrivals':cur?cur.name:'All items'
  return <div className="wrap">
   <div className="page-head"><h1>Store</h1><p>Choose a category or search for an item.</p></div>
@@ -218,7 +220,7 @@ function Store({cat,cart,add,chg,route}){
     {sorted.map(c=>{const kk=catKind(c.name);return <button key={c.id} className={((sel===c.id||cur?.parent_id===c.id)?'on ':'')+(kk?'hot '+kk:'')} onClick={()=>go(c.id)}>{c.name}{kk==='offers'&&<span className="tag">HOT</span>}{kk==='veg'&&<span className="tag">FRESH</span>}</button>})}
    </aside>
    <section>
-    {children.length>0&&<div style={{display:'flex',flexWrap:'wrap',gap:8,marginBottom:12}}><button className={sel===parent?'':'alt'} onClick={()=>go(parent)}>All {cats.find(c=>c.id===parent)?.name}</button>{children.map(c=><button key={c.id} className={sel===c.id?'':'alt'} onClick={()=>go(c.id)}>{c.name}</button>)}</div>}
+    {cur&&<nav aria-label="Category navigation" style={{display:'flex',gap:8,flexWrap:'wrap',alignItems:'center',marginBottom:12}}><button className="alt" onClick={()=>go(null)}>All categories</button>{cur.parent_id!=null&&<><span>›</span><button className="alt" onClick={()=>go(parent)}>{cats.find(c=>c.id===parent)?.name}</button></>}<span>› {cur.name}</span></nav>}
     <div className="search"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
      <input type="search" placeholder="Search items..." value={q} onChange={e=>setQ(e.target.value)} aria-label="Search items"/></div>
     {k&&!cur.image_url&&<div className={'cat-banner '+k}>{cur.name}</div>}
@@ -226,10 +228,14 @@ function Store({cat,cart,add,chg,route}){
     {error&&!ready?<Problem error={error} retry={reload}/>:
      !ready?<Skeletons/>:<>
       {error&&<div className="err" style={{marginBottom:12}}>Showing saved items — couldn't refresh. <a href="#/store" onClick={e=>{e.preventDefault();reload()}}>Retry</a></div>}
+      {chooseChild?<><h2 style={{marginBottom:8}}>Shop {cur.name}</h2><p style={{color:'var(--muted)',marginBottom:12}}>Choose a subcategory to see products.</p><CatCarousel items={children.map(c=>({key:c.id,name:c.name,count:prods.filter(p=>p.category_id===c.id).length,href:'#/store/'+c.id,image_url:c.image_url,icon:catIcon(c.name)}))}/><button className="alt" style={{marginTop:16}} onClick={()=>setShowAll(true)}>View all {cur.name} products ({base.length})</button></>:<>
+      {cur&&cur.parent_id==null&&children.length>0&&<button className="alt" style={{marginBottom:12}} onClick={()=>{setShowAll(false);setQ('')}}>← Browse subcategories</button>}
       {!k&&<div className="sub">{title} <span style={{color:'var(--muted)',fontWeight:500,fontSize:13}}>({shown.length})</span></div>}
       {!shown.length?<div className="state"><h3>Nothing found</h3><p>{ql?'Try a different word.':'No items in this category yet.'}</p></div>:
        <div className="grid">{shown.slice(0,limit).map(p=><ProductCard key={p.id} p={p} add={add} chg={chg} qtyInCart={inCart(p.id)}/>)}</div>}
       {shown.length>limit&&<><div ref={sentinel} className="more"/><p style={{textAlign:'center'}}><button className="alt" onClick={()=>setLimit(l=>l+PAGE)}>Show more</button></p></>}
+      </>}
+
      </>}
    </section>
   </div></div>}
@@ -523,6 +529,9 @@ function Admin(){
   const {error}=await sb.storage.from('products').upload(path,file);if(error)return alert(error.message)
   setP({...p,image_url:sb.storage.from('products').getPublicUrl(path).data.publicUrl})}
  useEffect(()=>{if(!p.id)return;const k=e=>e.key==='Escape'&&setP(blank);addEventListener('keydown',k);return()=>removeEventListener('keydown',k)},[p.id])
+ const selectedCategory=cats.find(c=>String(c.id)===String(p.category_id))
+ const mainCategoryId=String(selectedCategory?.parent_id??selectedCategory?.id??'')
+ const productChildren=cats.filter(c=>c.parent_id!=null&&String(c.parent_id)===mainCategoryId)
  const num=k=>e=>setP({...p,[k]:e.target.value===''?'':Number(e.target.value)})
  if(!user)return <div style={{padding:24,maxWidth:360,margin:'60px auto'}} className="form kv">
   <img src={logo} alt="" width="60" style={{borderRadius:'50%',margin:'0 auto'}}/>
@@ -570,8 +579,10 @@ function Admin(){
    <div><small style={{fontWeight:700,color:'var(--navy)'}}>Tax %</small><input type="number" value={TAX_RATE} readOnly/></div>
    <div><small style={{fontWeight:700,color:'var(--navy)'}}>Discount (¥ amount off)</small><input type="number" value={p.discount} onChange={num('discount')}/></div>
    <div><small style={{fontWeight:700,color:'var(--navy)'}}>Stock quantity</small><input type="number" value={p.stock} onChange={num('stock')}/></div>
-   <div><small style={{fontWeight:700,color:'var(--navy)'}}>Category</small>
-    <select value={p.category_id||''} onChange={e=>setP({...p,category_id:e.target.value?Number(e.target.value):''})}><option value="">No category</option>{cats.filter(c=>c.parent_id==null).map(c=><Fragment key={c.id}><option value={c.id}>{c.name}</option>{cats.filter(a=>a.parent_id===c.id).map(a=><option key={a.id} value={a.id}>{c.name} / {a.name}</option>)}</Fragment>)}</select></div>
+   <div><small style={{fontWeight:700,color:'var(--navy)'}}>Main Category</small>
+    <select value={mainCategoryId} onChange={e=>setP({...p,category_id:cats.find(c=>String(c.id)===e.target.value)?.id??''})}><option value="">No category</option>{cats.filter(c=>c.parent_id==null).map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
+   <div><small style={{fontWeight:700,color:'var(--navy)'}}>Subcategory (optional)</small>
+    <select disabled={!mainCategoryId||!productChildren.length} value={selectedCategory?.parent_id!=null?String(selectedCategory.id):''} onChange={e=>setP({...p,category_id:productChildren.find(c=>String(c.id)===e.target.value)?.id??(cats.find(c=>String(c.id)===mainCategoryId)?.id??'')})}><option value="">{!mainCategoryId?'Select main category first':!productChildren.length?'No subcategories available':'No subcategory / main category only'}</option>{productChildren.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
    <div><small style={{fontWeight:700,color:'var(--navy)'}}>SKU / barcode</small><input value={p.sku||''} onChange={e=>setP({...p,sku:e.target.value})}/></div>
    <div><small style={{fontWeight:700,color:'var(--navy)'}}>Description</small><textarea value={p.description||''} onChange={e=>setP({...p,description:e.target.value})}/></div>
    <label><input type="checkbox" checked={p.available} onChange={e=>setP({...p,available:e.target.checked})}/> Available</label>
