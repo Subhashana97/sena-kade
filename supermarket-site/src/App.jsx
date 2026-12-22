@@ -491,6 +491,7 @@ function OrderPreview({o,open,toggle}){return <><tr><td><a href={'#/invoice/'+o.
 function Admin(){
  const [user,setUser]=useState(null),[em,setEm]=useState(''),[pw,setPw]=useState(''),[tab,setTab]=useState('d')
  const [cats,setCats]=useState([]),[prods,setProds]=useState([]),[orders,setOrders]=useState([]),[p,setP]=useState(blank),[cn,setCn]=useState(''),[pq,setPq]=useState('')
+ const [filterMain,setFilterMain]=useState(''),[filterSub,setFilterSub]=useState('')
  const [parentId,setParentId]=useState('')
  const [subName,setSubName]=useState('')
  const [snowOn,setSnowOn]=useState(false)
@@ -608,7 +609,12 @@ function Admin(){
  const low=prods.filter(x=>x.stock<=3)
  const todays=orders.filter(o=>isToday(o.created_at))
  const todaySales=todays.reduce((a,o)=>a+Number(o.total),0)
- const pshown=prods.filter(x=>x.name.toLowerCase().includes(pq.toLowerCase()))
+ const filterChildren=cats.filter(c=>c.parent_id!=null&&String(c.parent_id)===filterMain)
+ const pshown=prods.filter(x=>{
+  const id=x.category_id==null?'':String(x.category_id)
+  const matches= !filterMain || (filterMain==='uncategorized' ? !id : filterSub==='main-only' ? id===filterMain : filterSub ? id===filterSub : id===filterMain||filterChildren.some(c=>String(c.id)===id))
+  return matches&&x.name.toLowerCase().includes(pq.toLowerCase())
+ })
 
  return <div style={{padding:16,maxWidth:1200,margin:'0 auto'}}>
   <div className="tabs"><a className="btn light" style={{padding:'9px 16px'}} href="#/">← Website</a>{[['d','Dashboard'],['p','Products'],['c','Categories'],['o','Orders'],['i','Image Optimization']].map(([k,l])=><button key={k} className={tab===k?'':'alt'} onClick={()=>setTab(k)}>{l}</button>)}
@@ -658,7 +664,11 @@ function Admin(){
 
    <div className="row" style={{marginBottom:10,gap:8,flexWrap:'wrap',justifyContent:'flex-start'}}>
     <input placeholder="Search products..." value={pq} onChange={e=>setPq(e.target.value)} style={{width:'100%',maxWidth:320}}/>
-    <button className="alt" onClick={exportExcel}>Export to Excel</button>
+    <select aria-label="Filter by main category" value={filterMain} onChange={e=>{setFilterMain(e.target.value);setFilterSub('')}} style={{maxWidth:'100%'}}><option value="">All categories</option>{cats.filter(c=>c.parent_id==null).map(c=><option key={c.id} value={String(c.id)}>{c.name}</option>)}<option value="uncategorized">Uncategorized</option></select>
+    {filterMain&&filterMain!=='uncategorized'&&filterChildren.length>0&&<select aria-label="Filter by subcategory" value={filterSub} onChange={e=>setFilterSub(e.target.value)} style={{maxWidth:'100%'}}><option value="">All subcategories</option><option value="main-only">Main category only</option>{filterChildren.map(c=><option key={c.id} value={String(c.id)}>{c.name}</option>)}</select>}
+    <button className="alt" onClick={()=>{setFilterMain('');setFilterSub('');setPq('')}}>Clear filters</button>
+    <small aria-live="polite">Showing {pshown.length} of {prods.length} products</small>
+    <button className="alt" onClick={exportExcel}>Export all to Excel</button>
     <label className="alt" style={{display:'inline-flex',alignItems:'center',padding:'8px 14px',borderRadius:8,cursor:'pointer',margin:0}}>
      Import from Excel
      <input type="file" accept=".xlsx,.xls" onChange={importExcel} style={{display:'none'}}/>
@@ -677,7 +687,7 @@ function Admin(){
      <button className="ghost alt" disabled={imageBusy} onClick={()=>setP(x)}>Edit</button>
      <button className="ghost alt" onClick={()=>quick(x,'available',!x.available)}>{x.available?'Mark unavailable':'Mark available'}</button>
      <button className="del" onClick={async()=>{if(confirm('Delete this product?')){await sb.from('products').delete().eq('id',x.id);load()}}}>Delete</button>
-    </div></td></tr>)}</tbody></table></>}
+    </div></td></tr>)}{!pshown.length&&<tr><td colSpan={7}>No products match your filters.</td></tr>}</tbody></table></>}
 
   {tab==='c'&&<>
    <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,280px),1fr))',gap:16,marginBottom:16}}>
