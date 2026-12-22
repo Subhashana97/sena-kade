@@ -508,18 +508,19 @@ function Admin(){
  async function quick(x,field,value){await sb.from('products').update({[field]:value}).eq('id',x.id);load()}
  async function exportExcel(){
   const XLSX=await lazyXLSX()
-  const rows=prods.map(x=>({
+  const rows=prods.map(x=>{const c=cats.find(c=>c.id===x.category_id);return ({
    'Product ID':x.product_code||'',
    'Item Name':x.name,
    'Price (JPY)':x.price,
    'Tax %':TAX_RATE,
    'Discount (JPY)':x.discount||0,
    'Stock':x.stock,
-   'Category':categoryPath(cats,cats.find(c=>c.id===x.category_id)),
+   'Category':c?.parent_id!=null?(cats.find(a=>a.id===c.parent_id)?.name||''):(c?.name||''),
+   'Subcategory':c?.parent_id!=null?c.name:'',
    'Available':x.available?'Yes':'No'
-  }))
+  })})
   const ws=XLSX.utils.json_to_sheet(rows)
-  ws['!cols']=[{wch:14},{wch:36},{wch:12},{wch:8},{wch:10},{wch:8},{wch:18},{wch:11}]
+  ws['!cols']=[{wch:14},{wch:36},{wch:12},{wch:8},{wch:10},{wch:8},{wch:24},{wch:24},{wch:11}]
   const wb=XLSX.utils.book_new()
   XLSX.utils.book_append_sheet(wb,ws,'Products')
   XLSX.writeFile(wb,'sena-kade-products-'+new Date().toISOString().slice(0,10)+'.xlsx')
@@ -545,7 +546,9 @@ function Admin(){
     const code=String(row['Product ID']??'').trim()
     const name=String(row['Item Name']??'').trim()
     if(!code&&!name)return
-    const catName=String(row['Category']??'').trim()
+    const mainName=String(row['Category']??'').trim()
+    const subName=String(row['Subcategory']??'').trim()
+    const catName=subName?`${mainName} / ${subName}`:mainName
     const cat=catName?dbCats.find(c=>categoryPath(dbCats,c).toLowerCase()===catName.toLowerCase()):null
     if(catName&&!cat)warns.push(`Row ${line}: category "${catName}" does not exist${code?' (category left as it was)':' (new product will have no category)'}`)
     if(code){
