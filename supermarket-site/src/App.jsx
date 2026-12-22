@@ -17,11 +17,23 @@ const catIcon=n=>{const k=catKind(n);if(k==='offers')return '🔥';if(k==='veg')
  return /rice|flour|grain|dhal|lentil/.test(s)?'🌾':/spice|curry|masala/.test(s)?'🌶️':/fish|meat|chicken|seafood/.test(s)?'🐟':/drink|tea|coffee|beverage/.test(s)?'🍵':/snack|biscuit|sweet/.test(s)?'🍪':/fruit/.test(s)?'🍌':/oil|sauce/.test(s)?'🫙':'🛒'}
 const isToday=d=>{const a=new Date(d),b=new Date();return a.toDateString()===b.toDateString()}
 const lazyXLSX=()=>import('xlsx')
-// shrink a photo in the browser before upload (fast pages, small storage)
-const shrink=(file,max=900)=>new Promise((res,rej)=>{const img=new Image(),u=URL.createObjectURL(file)
- img.onload=()=>{const k=Math.min(1,max/Math.max(img.width,img.height)),c=document.createElement('canvas');c.width=Math.round(img.width*k);c.height=Math.round(img.height*k)
-  c.getContext('2d').drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(u);c.toBlob(b=>b?res(b):rej(new Error('Could not process image')),'image/webp',.82)}
- img.onerror=()=>rej(new Error('Not a valid image'));img.src=u})
+// Optimize locally; keep original references until a replacement is saved.
+async function optimizePhoto(file,max=800,target=120000){
+ if(!file.type.startsWith('image/')||file.size>25000000)throw new Error('Choose an image under 25 MB')
+ const u=URL.createObjectURL(file),img=new Image()
+ try{await new Promise((resolve,reject)=>{img.onload=resolve;img.onerror=()=>reject(new Error('Invalid image'));img.src=u})
+ const k=Math.min(1,max/Math.max(img.naturalWidth,img.naturalHeight)),c=document.createElement('canvas');c.width=Math.max(1,Math.round(img.naturalWidth*k));c.height=Math.max(1,Math.round(img.naturalHeight*k));c.getContext('2d').drawImage(img,0,0,c.width,c.height)
+ let blob;for(const q of [.84,.80,.76,.72]){blob=await new Promise(r=>c.toBlob(r,'image/webp',q));if(!blob||blob.type!=='image/webp')throw new Error('WebP encoding unavailable');if(blob.size<=target)break}
+ if(file.type==='image/webp'&&k===1&&file.size<=blob.size)return file;return blob
+ }finally{URL.revokeObjectURL(u)}
+}
+async function uploadOptimized(file,max,target){const blob=await optimizePhoto(file,max,target),path='optimized-'+crypto.randomUUID()+'.webp';const r=await sb.storage.from('products').upload(path,blob,{contentType:'image/webp',cacheControl:'31536000',upsert:false});if(r.error)throw r.error;return {url:sb.storage.from('products').getPublicUrl(path).data.publicUrl,before:file.size,after:blob.size}}
+function ImageOptimization({prods,cats,load}){
+ const [selected,setSelected]=useState([]),[busy,setBusy]=useState(false),[results,setResults]=useState([]);const stop=useRef(false)
+ const rows=[...prods.map(x=>({...x,table:'products'})),...cats.map(x=>({...x,table:'categories'}))].filter(x=>x.image_url).map(x=>({...x,key:x.table+':'+x.id,done:x.image_url.includes('/optimized-')}))
+ async function run(){if(busy)return;const batch=rows.filter(x=>selected.includes(x.key)&&!x.done).slice(0,5);if(!batch.length)return;if(!confirm('Optimize '+batch.length+' images? Originals will be retained.'))return;setBusy(true);stop.current=false;try{for(const x of batch){if(stop.current)break;try{const base=new URL(import.meta.env.VITE_SUPABASE_URL),url=new URL(x.image_url);if(url.origin!==base.origin||!url.pathname.includes('/storage/v1/object/public/products/'))throw new Error('Not an existing public product-bucket image');const r=await fetch(url);if(!r.ok)throw new Error('Download failed');const file=await r.blob();const v=await uploadOptimized(file,x.table==='products'?800:x.parent_id==null?600:500,x.table==='products'?120000:80000);if(v.after>=v.before){setResults(a=>[...a,{key:x.key,name:x.name,message:'Skipped: no size saving'}]);continue}const check=await fetch(v.url,{method:'HEAD'});if(!check.ok)throw new Error('Replacement verification failed');const update=await sb.from(x.table).update({image_url:v.url}).eq('id',x.id).eq('image_url',x.image_url).select('id');if(update.error||!update.data?.length)throw new Error(update.error?.message||'Image changed; retry after refresh');setResults(a=>[...a,{key:x.key,name:x.name,message:'Saved '+Math.round((v.before-v.after)/1024)+' KB',saved:v.before-v.after}]);setSelected(a=>a.filter(k=>k!==x.key))}catch(e){setResults(a=>[...a,{key:x.key,name:x.name,message:'Failed: '+e.message}])}}}finally{setBusy(false);load()}}
+ return <section className="kv"><h2>Image Optimization</h2><p>Images: {rows.length} · Optimized: {rows.filter(x=>x.done).length} · Pending: {rows.filter(x=>!x.done).length}</p><p>Estimated transfer saving per complete image download: {Math.round(results.reduce((a,x)=>a+(x.saved||0),0)/1024)} KB (this session). Originals are retained. No images are downloaded by this list.</p><div className="row"><button disabled={busy} onClick={()=>setSelected(rows.filter(x=>!x.done).slice(0,5).map(x=>x.key))}>Select next 5</button><button disabled={busy||!selected.length} onClick={run}>{busy?'Optimizing…':'Optimize selected (max 5)'}</button><button disabled={!busy} onClick={()=>{stop.current=true}}>Stop after current</button></div><div style={{maxHeight:440,overflow:'auto'}}><table><thead><tr><th>Select</th><th>Image</th><th>Status</th></tr></thead><tbody>{rows.map(x=><tr key={x.key}><td><input type="checkbox" disabled={busy||x.done} checked={selected.includes(x.key)} onChange={e=>setSelected(a=>e.target.checked?[...a,x.key]:a.filter(k=>k!==x.key))}/></td><td>{x.name}</td><td>{results.filter(r=>r.key===x.key).at(-1)?.message||(x.done?'Optimized':'Pending')}</td></tr>)}</tbody></table></div></section>
+}
 
 function buildWaMessage(o,no){
  const lines=o.items.map((i,n)=>`${n+1}. ${i.name}  x${i.qty}  @ ${yen(i.price)} = ${yen(i.price*i.qty)}`).join('\n')
@@ -224,7 +236,7 @@ function Store({cat,cart,add,chg,route}){
     <div className="search"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
      <input type="search" placeholder="Search items..." value={q} onChange={e=>setQ(e.target.value)} aria-label="Search items"/></div>
     {k&&!cur.image_url&&<div className={'cat-banner '+k}>{cur.name}</div>}
-    {cur&&cur.image_url&&<div className="cat-photo"><img src={cur.image_url} alt="" decoding="async"/><b>{cur.name}</b></div>}
+    {cur&&cur.image_url&&<div className="cat-photo"><img src={cur.image_url} loading="lazy" alt="" decoding="async"/><b>{cur.name}</b></div>}
     {error&&!ready?<Problem error={error} retry={reload}/>:
      !ready?<Skeletons/>:<>
       {error&&<div className="err" style={{marginBottom:12}}>Showing saved items — couldn't refresh. <a href="#/store" onClick={e=>{e.preventDefault();reload()}}>Retry</a></div>}
@@ -519,15 +531,9 @@ function Admin(){
   }catch(err){alert('Could not read that file: '+err.message)}
   finally{input.value=''}
  }
- async function catPhoto(c,e){const file=e.target.files[0];e.target.value='';if(!file)return
-  try{const blob=await shrink(file,900);const path='cat-'+c.id+'-'+Date.now()+'.webp'
-   const up=await sb.storage.from('products').upload(path,blob,{contentType:'image/webp'});if(up.error)throw up.error
-   const url=sb.storage.from('products').getPublicUrl(path).data.publicUrl
-   const r=await sb.from('categories').update({image_url:url}).eq('id',c.id);if(r.error)throw r.error
-   load()}catch(err){alert('Could not save photo: '+err.message+(/image_url/.test(err.message)?'\n\nRun add-category-image.sql in Supabase first.':''))}}
- async function upload(e){const file=e.target.files[0];if(!file)return;const path=Date.now()+'-'+file.name.replace(/[^\w.]/g,'_')
-  const {error}=await sb.storage.from('products').upload(path,file);if(error)return alert(error.message)
-  setP({...p,image_url:sb.storage.from('products').getPublicUrl(path).data.publicUrl})}
+ const [imageBusy,setImageBusy]=useState(false),[imageInfo,setImageInfo]=useState('')
+ async function catPhoto(c,e){const file=e.target.files[0];e.target.value='';if(!file||imageBusy)return;setImageBusy(true);try{const v=await uploadOptimized(file,c.parent_id==null?600:500,80000);const r=await sb.from('categories').update({image_url:v.url}).eq('id',c.id);if(r.error)throw r.error;load();alert('Image saved: '+Math.round(v.before/1024)+' KB → '+Math.round(v.after/1024)+' KB')}catch(err){alert(err.message)}finally{setImageBusy(false)}}
+ async function upload(e){const file=e.target.files[0];e.target.value='';if(!file||imageBusy)return;setImageBusy(true);setImageInfo('Optimizing image…');try{const v=await uploadOptimized(file,800,120000);setP(old=>({...old,image_url:v.url}));setImageInfo(Math.round(v.before/1024)+' KB → '+Math.round(v.after/1024)+' KB')}catch(err){setImageInfo('Upload failed: '+err.message)}finally{setImageBusy(false)}}
  useEffect(()=>{if(!p.id)return;const k=e=>e.key==='Escape'&&setP(blank);addEventListener('keydown',k);return()=>removeEventListener('keydown',k)},[p.id])
  const selectedCategory=cats.find(c=>String(c.id)===String(p.category_id))
  const mainCategoryId=String(selectedCategory?.parent_id??selectedCategory?.id??'')
@@ -546,9 +552,10 @@ function Admin(){
  const pshown=prods.filter(x=>x.name.toLowerCase().includes(pq.toLowerCase()))
 
  return <div style={{padding:16,maxWidth:1200,margin:'0 auto'}}>
-  <div className="tabs"><a className="btn light" style={{padding:'9px 16px'}} href="#/">← Website</a>{[['d','Dashboard'],['p','Products'],['c','Categories'],['o','Orders']].map(([k,l])=><button key={k} className={tab===k?'':'alt'} onClick={()=>setTab(k)}>{l}</button>)}
+  <div className="tabs"><a className="btn light" style={{padding:'9px 16px'}} href="#/">← Website</a>{[['d','Dashboard'],['p','Products'],['c','Categories'],['o','Orders'],['i','Image Optimization']].map(([k,l])=><button key={k} className={tab===k?'':'alt'} onClick={()=>setTab(k)}>{l}</button>)}
    <button className="alt" onClick={()=>{sb.auth.signOut();setUser(null)}}>Sign out</button></div>
 
+  {tab==='i'&&<ImageOptimization prods={prods} cats={cats} load={load}/>}
   {tab==='d'&&<>
    <DashboardAnalytics orders={orders} prods={prods} cats={cats} load={load} setTab={setTab} setP={setP}/>
    <div className="kv" style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:12,flexWrap:'wrap'}}><div><b>❄️ Snow effect</b><br/><small>Falling snow on the customer website (Home, Store, Contact)</small></div><button className={snowOn?'':'alt'} onClick={toggleSnow}>{snowOn?'ON – tap to turn off':'OFF – tap to turn on'}</button></div>
@@ -587,8 +594,8 @@ function Admin(){
    <div><small style={{fontWeight:700,color:'var(--navy)'}}>Description</small><textarea value={p.description||''} onChange={e=>setP({...p,description:e.target.value})}/></div>
    <label><input type="checkbox" checked={p.available} onChange={e=>setP({...p,available:e.target.checked})}/> Available</label>
    <label><input type="checkbox" checked={!!p.new_arrival} onChange={e=>setP({...p,new_arrival:e.target.checked})}/> Mark as New Arrival</label>
-   <div><small style={{fontWeight:700,color:'var(--navy)'}}>Product image</small><input type="file" accept="image/*" onChange={upload}/>{p.image_url&&<img src={p.image_url} width="80" alt="" style={{display:'block',marginTop:6}}/>}</div>
-   <div className="row"><button onClick={save}>{p.id?'Save changes':'Add product'}</button>{p.id&&<button className="alt" onClick={()=>setP(blank)}>Cancel</button>}</div></div>
+   <div><small style={{fontWeight:700,color:'var(--navy)'}}>Product image</small><input type="file" accept="image/*" disabled={imageBusy} onChange={upload}/><small>{imageInfo}</small>{p.image_url&&<img src={p.image_url} width="80" alt="" style={{display:'block',marginTop:6}}/>}</div>
+   <div className="row"><button disabled={imageBusy} onClick={save}>{p.id?'Save changes':'Add product'}</button>{p.id&&<button className="alt" disabled={imageBusy} onClick={()=>setP(blank)}>Cancel</button>}</div></div>
 
    <div className="row" style={{marginBottom:10,gap:8,flexWrap:'wrap',justifyContent:'flex-start'}}>
     <input placeholder="Search products..." value={pq} onChange={e=>setPq(e.target.value)} style={{width:'100%',maxWidth:320}}/>
@@ -608,7 +615,7 @@ function Admin(){
     <td>{yen(x.price)}</td><td>{x.discount?yen(x.discount):'-'}</td><td style={{color:x.stock<=3?'var(--red)':'inherit'}}>{x.stock}</td>
     <td>{x.available?<span className="chip" style={{background:'var(--green)'}}>Available</span>:<span className="chip" style={{background:'var(--red)'}}>Unavailable</span>}</td>
     <td><div className="actions">
-     <button className="ghost alt" onClick={()=>setP(x)}>Edit</button>
+     <button className="ghost alt" disabled={imageBusy} onClick={()=>setP(x)}>Edit</button>
      <button className="ghost alt" onClick={()=>quick(x,'available',!x.available)}>{x.available?'Mark unavailable':'Mark available'}</button>
      <button className="del" onClick={async()=>{if(confirm('Delete this product?')){await sb.from('products').delete().eq('id',x.id);load()}}}>Delete</button>
     </div></td></tr>)}</tbody></table></>}
@@ -619,7 +626,7 @@ function Admin(){
     <div style={{border:'1px solid var(--line)',borderRadius:12,padding:16}}><h3>Add Subcategory</h3><div style={{display:'grid',gap:8}}><select value={parentId} onChange={e=>setParentId(e.target.value)}><option value="">Select main category</option>{cats.filter(c=>c.parent_id==null).map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select><input placeholder="Subcategory name" value={subName} onChange={e=>setSubName(e.target.value)}/><button disabled={!subName.trim()||!cats.some(c=>c.parent_id==null&&String(c.id)===parentId)} onClick={async()=>{const parent=cats.find(c=>c.parent_id==null&&String(c.id)===parentId);if(!parent||!subName.trim())return;const r=await sb.from('categories').insert({name:subName.trim(),parent_id:parent.id});if(r.error)return alert(r.error.message);setSubName('');load()}}>Add Subcategory</button></div></div>
    </div>
    <div className="admin-scroll"><table><tbody>{cats.filter(c=>c.parent_id==null).flatMap(c=>[c,...cats.filter(a=>a.parent_id===c.id)]).map(c=><tr key={c.id}>
-    <td style={{width:76}}>{c.image_url?<img src={c.image_url} alt="" width="64" height="64" style={{objectFit:'cover',borderRadius:10,display:'block'}}/>:<div style={{width:64,height:64,borderRadius:10,background:'var(--tint)',display:'flex',alignItems:'center',justifyContent:'center',fontSize:12,color:'var(--muted)'}}>No photo</div>}</td>
+    <td style={{width:76}}>{c.image_url?<img src={c.image_url} loading="lazy" decoding="async" alt="" width="64" height="64" style={{objectFit:'cover',borderRadius:10,display:'block'}}/>:<div style={{width:64,height:64,borderRadius:10,background:'var(--tint)',display:'flex',alignItems:'center',justifyContent:'center',fontSize:12,color:'var(--muted)'}}>No photo</div>}</td>
     <td>{ecId===c.id?<input value={ecName} onChange={e=>setEcName(e.target.value)} style={{width:'100%'}}/>:<span>{c.parent_id!=null?'↳ ':''}{c.name}{c.parent_id!=null&&<small> (subcategory)</small>}</span>}</td>
     <td><div className="actions">
      {ecId===c.id?<>
