@@ -108,7 +108,7 @@ function buildWaMessage(o,no){
 const paymentLabel=m=>m==='COD'?'Cash on Delivery (COD)':m==='BANK_TRANSFER'?'Bank Transfer':'Not recorded'
 const earliestDeliveryDate=(now=new Date())=>{const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(now);const get=k=>Number(parts.find(p=>p.type===k).value);return new Date(Date.UTC(get('year'),get('month')-1,get('day')+2)).toISOString().slice(0,10)}
 const blankForm={payment_method:'',name:'',phone:'',address:'',delivery_date:'',delivery_time:'',postal1:'',postal2:'',note:''}
-const TIME_SLOTS=['9-12','12-14','14-16','16-18','18-20','19-11']
+const TIME_SLOTS=['9-12','12-14','14-16','16-18','18-20','19-21']
 const PAGE=24
 
 /* ---------- data: cached + retry ---------- */
