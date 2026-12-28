@@ -357,7 +357,7 @@ function Basket({cart,setCart,chg,onClose}){
   setBusy(true)
   try{
    const {data,error}=await sb.rpc('place_order_v35',{p_payment_method:f.payment_method,p_name:f.name,p_phone:f.phone,p_address:f.address,
-    p_items:cart.map(i=>({product_id:i.id,name:i.name,price:unit(i),tax:TAX_RATE,qty:i.qty})),p_sub:t.sub,p_tax:t.tax,p_total:t.total,
+    p_items:cart.map(i=>({name:i.name,price:unit(i),tax:TAX_RATE,qty:i.qty})),p_sub:t.sub,p_tax:t.tax,p_total:t.total,
     p_delivery_date:f.delivery_date,p_delivery_time:f.delivery_time,p_postal_code:`${f.postal1}-${f.postal2}`,p_note:f.note})
    if(error)throw error
    const no=orderNo(data)
