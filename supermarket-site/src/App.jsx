@@ -114,27 +114,27 @@ const blankForm={payment_method:'',name:'',phone:'',address:'',delivery_date:'',
 const TIME_SLOTS=['9-12','12-14','14-16','16-18','18-20','19-21']
 const PAGE=24
 
-/* ---------- data: cached + retry ---------- */
+/* ---------- data: lightweight catalog + paginated products ---------- */
 function useCatalog(enabled){
- const [data,setData]=useState(()=>{try{return JSON.parse(localStorage.catalog_v1)}catch{return null}})
+ const [data,setData]=useState(()=>{try{return JSON.parse(localStorage.catalog_categories_v2)}catch{return null}})
  const [st,setSt]=useState({loading:true,error:''})
  const load=useCallback(async()=>{
   setSt(s=>({...s,loading:true,error:''}))
   try{
-   const [c,p]=await Promise.all([sb.from('categories').select('*').order('name'),sb.from('products').select('id,name,price,discount,image_url,category_id,stock,available,new_arrival').order('name')])
+   const [c,p]=await Promise.all([
+    sb.from('categories').select('id,name,parent_id,active,image_url').order('name'),
+    sb.from('products').select('id,name,price,discount,image_url,category_id,stock,available,new_arrival').eq('new_arrival',true).order('name').limit(4)
+   ])
    if(c.error||p.error)throw new Error((c.error||p.error).message)
    const d={cats:c.data||[],prods:p.data||[]}
-   setData(d);try{localStorage.catalog_v1=JSON.stringify(d)}catch{}
+   setData(d);try{localStorage.catalog_categories_v2=JSON.stringify(d)}catch{}
    setSt({loading:false,error:''})
   }catch(e){setSt({loading:false,error:e.message||'Network problem'})}
  },[])
  useEffect(()=>{if(enabled)load()},[enabled,load])
- // categories switched OFF in admin are hidden together with their items
  const allCats=data?.cats||[]
  const cats=allCats.filter(c=>c.active!==false&&(c.parent_id==null||allCats.some(a=>a.id===c.parent_id&&a.active!==false)))
- const ok=new Set(cats.map(c=>c.id))
- const prods=(data?.prods||[]).filter(p=>p.category_id==null||ok.has(p.category_id))
- return {cats,prods,ready:!!data,loading:st.loading,error:st.error,reload:load}
+ return {cats,prods:data?.prods||[],ready:!!data,loading:st.loading,error:st.error,reload:load}
 }
 
 /* ---------- routing ---------- */
@@ -197,7 +197,7 @@ function ProductCard({p,add,chg,qtyInCart}){
 function CatCarousel({items}){
  return <div className="catgrid">{items.map(c=><a key={c.key} className={'cc '+(c.kind||'')} href={c.href}>
   {c.image_url?<img src={c.image_url} alt="" loading="lazy" decoding="async"/>:<span className="cc-ic" aria-hidden="true">{c.icon}</span>}
-  <div className="cc-l"><b>{c.name}</b><small>{c.count} items</small></div></a>)}</div>}
+  <div className="cc-l"><b>{c.name}</b>{c.count!=null&&<small>{c.count} items</small>}</div></a>)}</div>}
 
 const stockRank=p=>!p.available||p.stock<1?1:0
 const inStockFirst=items=>[...items].sort((a,b)=>stockRank(a)-stockRank(b))
@@ -206,7 +206,6 @@ const inStockFirst=items=>[...items].sort((a,b)=>stockRank(a)-stockRank(b))
 function Home({cat}){
  const {cats,prods,ready,loading,error,reload}=cat
  const sorted=cats.filter(c=>c.parent_id==null).sort((a,b)=>catRank(a)-catRank(b)||a.name.localeCompare(b.name))
- const countOf=id=>prods.filter(p=>p.category_id===id||cats.some(c=>c.parent_id===id&&c.id===p.category_id)).length
  const news=inStockFirst(prods.filter(p=>p.new_arrival)).slice(0,4)
  return <>
   <section className="hero"><div className="wrap">
@@ -224,7 +223,7 @@ function Home({cat}){
    <div className="sec-head"><div><h2>Shop by category</h2><p>Find what you need in a tap.</p></div><a href="#/store">View all items →</a></div>
    {error&&!ready?<Problem error={error} retry={reload}/>:
     !ready&&loading?<div className="cat-tiles">{Array.from({length:6},(_,i)=><div key={i} className="skel" style={{height:112}}/>)}</div>:
-    <CatCarousel items={[{key:'all',name:'All items',count:prods.length,href:'#/store',icon:'🛍️'},...sorted.map(c=>({key:c.id,name:c.name,count:countOf(c.id),href:'#/store/'+c.id,image_url:c.image_url,kind:catKind(c.name),icon:catIcon(c.name)}))]}/>}
+    <CatCarousel items={[{key:'all',name:'All items',href:'#/store',icon:'🛍️'},...sorted.map(c=>({key:c.id,name:c.name,href:'#/store/'+c.id,image_url:c.image_url,kind:catKind(c.name),icon:catIcon(c.name)}))]}/>}
   </div></section>
 
   {news.length>0&&<section className="sec alt"><div className="wrap">
@@ -262,27 +261,34 @@ function Home({cat}){
 
 /* ---------- Store ---------- */
 function Store({cat,cart,add,chg,route}){
- const {cats,prods,ready,loading,error,reload}=cat
- const [q,setQ]=useState(''),[limit,setLimit]=useState(PAGE),[showAll,setShowAll]=useState(false)
+ const {cats,ready,loading,error,reload}=cat
+ const [q,setQ]=useState(''),[items,setItems]=useState([]),[page,setPage]=useState(0),[more,setMore]=useState(false),[fetching,setFetching]=useState(false),[fetchError,setFetchError]=useState(''),[showAll,setShowAll]=useState(false)
  const sel=route.cat==='new'?'new':route.cat?Number(route.cat):null
  const sorted=cats.filter(c=>c.parent_id==null).sort((a,b)=>catRank(a)-catRank(b)||a.name.localeCompare(b.name))
- const news=prods.filter(p=>p.new_arrival)
- const ql=q.trim().toLowerCase()
- const base=sel==='new'?news:prods.filter(p=>!sel||p.category_id===sel||cats.some(c=>c.parent_id===sel&&c.id===p.category_id))
- const shown=inStockFirst(base.filter(p=>!ql||p.name.toLowerCase().includes(ql)))
- useEffect(()=>{setLimit(PAGE)},[sel,q])
- useEffect(()=>{setShowAll(false);setQ('')},[sel])
- const sentinel=useRef(null)
- useEffect(()=>{
-  const el=sentinel.current;if(!el||!('IntersectionObserver' in window))return
-  const io=new IntersectionObserver(es=>{if(es[0].isIntersecting)setLimit(l=>l+PAGE)},{rootMargin:'600px'})
-  io.observe(el);return()=>io.disconnect()
- },[shown.length,limit])
- const inCart=id=>(cart.find(i=>i.id===id)||{}).qty||0
+ const ql=q.trim()
  const cur=typeof sel==='number'?cats.find(c=>c.id===sel):null,k=cur&&catKind(cur.name)
  const parent=cur?.parent_id??cur?.id
  const children=cats.filter(c=>c.parent_id===parent&&parent!=null)
  const chooseChild=cur&&cur.parent_id==null&&children.length>0&&!showAll&&!ql
+ const inCart=id=>(cart.find(i=>i.id===id)||{}).qty||0
+ const fetchPage=useCallback(async(nextPage,replace=true)=>{
+  if(!ready)return
+  setFetching(true);setFetchError('')
+  try{
+   let query=sb.from('products').select('id,name,price,discount,image_url,category_id,stock,available,new_arrival').order('name').range(nextPage*PAGE,nextPage*PAGE+PAGE-1)
+   if(sel==='new')query=query.eq('new_arrival',true)
+   else if(typeof sel==='number'){
+    if(cur?.parent_id!=null)query=query.eq('category_id',sel)
+    else {const ids=[sel,...children.map(c=>c.id)];query=query.in('category_id',ids)}
+   }
+   if(ql)query=query.ilike('name','%'+ql.replace(/[,%]/g,'')+'%')
+   const r=await query;if(r.error)throw r.error
+   const rows=r.data||[];setItems(old=>replace?rows:[...old,...rows]);setPage(nextPage);setMore(rows.length===PAGE)
+  }catch(e){setFetchError(e.message||'Could not load products')}
+  finally{setFetching(false)}
+ },[ready,sel,cur?.parent_id,children.map(c=>c.id).join(','),ql])
+ useEffect(()=>{setItems([]);setPage(0);setMore(false);if(ready&&!chooseChild)fetchPage(0,true)},[ready,sel,ql,chooseChild,fetchPage])
+ useEffect(()=>{setShowAll(false);setQ('')},[sel])
  const go=v=>{setShowAll(false);location.hash=v==null?'#/store':'#/store/'+v;setQ('');window.scrollTo(0,0)}
  const title=sel==='new'?'New arrivals':cur?cur.name:'All items'
  return <div className="wrap">
@@ -290,26 +296,23 @@ function Store({cat,cart,add,chg,route}){
   <div className="store">
    <aside className="side" aria-label="Categories">
     <button className={!sel?'on':''} onClick={()=>go(null)}>All items</button>
-    {news.length>0&&<button className={sel==='new'?'on':''} onClick={()=>go('new')}>New arrivals</button>}
+    <button className={sel==='new'?'on':''} onClick={()=>go('new')}>New arrivals</button>
     {sorted.map(c=>{const kk=catKind(c.name);return <button key={c.id} className={((sel===c.id||cur?.parent_id===c.id)?'on ':'')+(kk?'hot '+kk:'')} onClick={()=>go(c.id)}>{c.name}{kk==='offers'&&<span className="tag">HOT</span>}{kk==='veg'&&<span className="tag">FRESH</span>}</button>})}
    </aside>
    <section>
-    {cur&&<nav aria-label="Category navigation" style={{display:'flex',gap:8,flexWrap:'wrap',alignItems:'center',marginBottom:12}}><button className="alt" onClick={()=>go(null)}>All categories</button>{cur.parent_id!=null&&<><span>›</span><button className="alt" onClick={()=>go(parent)}>{cats.find(c=>c.id===parent)?.name}</button></>}<span>› {cur.name}</span></nav>}
-    <div className="search"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-     <input type="search" placeholder="Search items..." value={q} onChange={e=>setQ(e.target.value)} aria-label="Search items"/></div>
+    {cur&&<nav aria-label="Category navigation" style={{display:'flex',gap:8,flexWrap:'wrap',alignItems:'center',marginBottom:12}}><button className="alt" onClick={()=>go(null)}>All categories</button>{cur.parent_id!=null&&<><span>›</span><button className="alt" onClick={()=>go(parent)}>{cats.find(a=>a.id===parent)?.name}</button></>}<span>› {cur.name}</span></nav>}
+    <div className="search"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><input type="search" placeholder="Search items..." value={q} onChange={e=>setQ(e.target.value)} aria-label="Search items"/></div>
     {k&&!cur.image_url&&<div className={'cat-banner '+k}>{cur.name}</div>}
     {cur&&cur.image_url&&<div className="cat-photo"><img src={cur.image_url} loading="lazy" alt="" decoding="async"/><b>{cur.name}</b></div>}
     {error&&!ready?<Problem error={error} retry={reload}/>:
      !ready?<Skeletons/>:<>
-      {error&&<div className="err" style={{marginBottom:12}}>Showing saved items — couldn't refresh. <a href="#/store" onClick={e=>{e.preventDefault();reload()}}>Retry</a></div>}
-      {chooseChild?<><h2 style={{marginBottom:8}}>Shop {cur.name}</h2><p style={{color:'var(--muted)',marginBottom:12}}>Choose a subcategory to see products.</p><CatCarousel items={children.map(c=>({key:c.id,name:c.name,count:prods.filter(p=>p.category_id===c.id).length,href:'#/store/'+c.id,image_url:c.image_url,icon:catIcon(c.name)}))}/><button className="alt" style={{marginTop:16}} onClick={()=>setShowAll(true)}>View all {cur.name} products ({base.length})</button></>:<>
-      {cur&&cur.parent_id==null&&children.length>0&&<button className="alt" style={{marginBottom:12}} onClick={()=>{setShowAll(false);setQ('')}}>← Browse subcategories</button>}
-      {!k&&<div className="sub">{title} <span style={{color:'var(--muted)',fontWeight:500,fontSize:13}}>({shown.length})</span></div>}
-      {!shown.length?<div className="state"><h3>Nothing found</h3><p>{ql?'Try a different word.':'No items in this category yet.'}</p></div>:
-       <div className="grid">{shown.slice(0,limit).map(p=><ProductCard key={p.id} p={p} add={add} chg={chg} qtyInCart={inCart(p.id)}/>)}</div>}
-      {shown.length>limit&&<><div ref={sentinel} className="more"/><p style={{textAlign:'center'}}><button className="alt" onClick={()=>setLimit(l=>l+PAGE)}>Show more</button></p></>}
+      {fetchError&&<div className="err" style={{marginBottom:12}}>{fetchError} <button className="alt" onClick={()=>fetchPage(page,items.length===0)}>Retry</button></div>}
+      {chooseChild?<><h2 style={{marginBottom:8}}>Shop {cur.name}</h2><p style={{color:'var(--muted)',marginBottom:12}}>Choose a subcategory to see products.</p><CatCarousel items={children.map(c=>({key:c.id,name:c.name,href:'#/store/'+c.id,image_url:c.image_url,icon:catIcon(c.name)}))}/><button className="alt" style={{marginTop:16}} onClick={()=>setShowAll(true)}>View all {cur.name} products</button></>:<>
+       {!k&&<div className="sub">{title}</div>}
+       {!items.length&&!fetching?<div className="state"><h3>Nothing found</h3><p>{ql?'Try a different word.':'No items in this category yet.'}</p></div>:<div className="grid">{items.map(p=><ProductCard key={p.id} p={p} add={add} chg={chg} qtyInCart={inCart(p.id)}/>)}</div>}
+       {fetching&&<p style={{textAlign:'center'}}>Loading products…</p>}
+       {more&&<p style={{textAlign:'center'}}><button className="alt" disabled={fetching} onClick={()=>fetchPage(page+1,false)}>Show more</button></p>}
       </>}
-
      </>}
    </section>
   </div></div>}
@@ -435,7 +438,6 @@ function Site({route}){
  const [open,setOpen]=useState(false),[showTop,setShowTop]=useState(false)
  useEffect(()=>{try{localStorage.cart=JSON.stringify(cart)}catch{}},[cart])
  // drop basket items whose category was switched off (or product removed) once fresh data is in
- useEffect(()=>{if(!cat.ready||cat.loading||cat.error)return;const ids=new Set(cat.prods.map(p=>p.id));setCart(c=>c.some(i=>!ids.has(i.id))?c.filter(i=>ids.has(i.id)):c)},[cat.ready,cat.loading,cat.error,cat.prods])
  useEffect(()=>{const f=()=>setShowTop(window.scrollY>500);addEventListener('scroll',f,{passive:true});return()=>removeEventListener('scroll',f)},[])
  useEffect(()=>{window.scrollTo(0,0)},[route.page,route.cat])
  const add=(p,n=1)=>setCart(c=>{
