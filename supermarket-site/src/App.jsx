@@ -532,7 +532,7 @@ function Admin(){
   try{
    const offset=reset?0:orders.length
    let q=sb.from('orders')
-    .select('id,created_at,customer_name,phone,postal_code,address,payment_method,cod_fee,delivery_date,delivery_time,order_note,items,subtotal,tax,total,status')
+    .select('id,created_at,customer_name,phone,total,status')
     .order('created_at',{ascending:false})
    if(orderRange!=='all'){
     const since=new Date();since.setDate(since.getDate()-Number(orderRange));
@@ -546,12 +546,12 @@ function Admin(){
   }catch(e){console.error('Could not load orders:',e);if(reset)setOrders([]);setOrdersHasMore(false)}
   finally{setOrdersLoading(false)}
  }
- const load=()=>{invalidateCatalogCache();sb.from('categories').select('*').order('name').then(r=>setCats(r.data||[]));loadOrders(true)}
+ const load=()=>{invalidateCatalogCache();sb.from('categories').select('id,name,parent_id,active,image_url').order('name').then(r=>setCats(r.data||[]));loadOrders(true)}
  async function loadProductsForCategory(main=filterMain,sub=filterSub){
   if(!main){setProds([]);setProductsLoaded(false);setProductsError('');return}
   setProductsLoading(true);setProductsError('');
   try{
-   let q=sb.from('products').select('*').order('id',{ascending:false});
+   let q=sb.from('products').select('id,product_code,name,price,tax,discount,available,new_arrival,stock,category_id,description,sku,image_url').order('id',{ascending:false});
    if(main==='uncategorized')q=q.is('category_id',null);
    else if(sub==='main-only')q=q.eq('category_id',Number(main));
    else if(sub)q=q.eq('category_id',Number(sub));
@@ -560,7 +560,7 @@ function Admin(){
   }catch(e){setProductsError(e.message||'Could not load products');setProds([]);setProductsLoaded(false)}
   finally{setProductsLoading(false)}
  }
- useEffect(()=>{if(user){invalidateCatalogCache();sb.from('categories').select('*').order('name').then(r=>setCats(r.data||[]))}},[user])
+ useEffect(()=>{if(user){invalidateCatalogCache();sb.from('categories').select('id,name,parent_id,active,image_url').order('name').then(r=>setCats(r.data||[]))}},[user])
  useEffect(()=>{if(user)loadOrders(true)},[user,orderRange])
  useEffect(()=>{if(user&&tab==='p'&&filterMain)loadProductsForCategory(filterMain,filterSub)},[user,tab,filterMain,filterSub])
  async function login(){const {data,error}=await sb.auth.signInWithPassword({email:em,password:pw});error?alert(error.message):setUser(data.user)}
@@ -570,7 +570,7 @@ function Admin(){
  async function quick(x,field,value){const r=await sb.from('products').update({[field]:value}).eq('id',x.id);if(r.error)return alert(r.error.message);invalidateCatalogCache();if(filterMain)loadProductsForCategory()}
  async function exportExcel(){
   const XLSX=await lazyXLSX()
-  const all=await sb.from('products').select('*').order('id',{ascending:false});if(all.error)return alert(all.error.message)
+  const all=await sb.from('products').select('id,product_code,name,price,tax,discount,available,new_arrival,stock,category_id,description,sku,image_url').order('id',{ascending:false});if(all.error)return alert(all.error.message)
   const rows=all.data.map(x=>{const c=cats.find(c=>c.id===x.category_id);return ({
    'Product ID':x.product_code||'',
    'Item Name':x.name,
@@ -688,25 +688,19 @@ function Admin(){
 
   {tab==='i'&&<ImageOptimization prods={prods} cats={cats} load={load}/>}
   {tab==='d'&&<>
-   <DashboardAnalytics orders={orders} prods={prods} cats={cats} load={load} setTab={setTab} setP={setP}/>
-   <div className="kv" style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:12,flexWrap:'wrap'}}><div><b>❄️ Snow effect</b><br/><small>Falling snow on the customer website (Home, Store, Contact)</small></div><button className={snowOn?'':'alt'} onClick={toggleSnow}>{snowOn?'ON – tap to turn off':'OFF – tap to turn on'}</button></div>
+   <div className="kv" style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:12,flexWrap:'wrap'}}><div><b>Snow effect</b><br/><small>Customer website display setting</small></div><button className={snowOn?'':'alt'} onClick={toggleSnow}>{snowOn?'ON – tap to turn off':'OFF – tap to turn on'}</button></div>
    <div className="stat-grid">
-    <div className="kv"><small>Total Products</small><h2>{prods.length}</h2></div>
-    <div className="kv"><small>Total Categories</small><h2>{cats.length}</h2></div>
-    <div className="kv"><small>Today's Orders</small><h2>{todays.length}</h2></div>
-    <div className="kv"><small>Today's Sales</small><h2>{yen(todaySales)}</h2></div>
-    <div className="kv"><small>Low Stock Products</small><h2 style={{color:low.length?'var(--red)':'var(--navy)'}}>{low.length}</h2></div>
+    <div className="kv"><small>Categories</small><h2>{cats.length}</h2></div>
+    <div className="kv"><small>Orders loaded (last 2 days)</small><h2>{orders.length}</h2></div>
+    <div className="kv"><small>Sales in loaded orders</small><h2>{yen(todaySales)}</h2></div>
    </div>
-   <div className="section-title">Low stock (≤3 left)</div>
-   <table><thead><tr><th>Item</th><th>Stock</th><th></th></tr></thead><tbody>
-    {low.map(x=><tr key={x.id}><td>{x.name}</td><td>{x.stock}</td><td><button className="alt" onClick={()=>{setTab('p');setP(x)}}>Restock</button></td></tr>)}
-    {!low.length&&<tr><td colSpan={3}>No low stock items.</td></tr>}
-   </tbody></table>
-   <div className="section-title" style={{marginTop:18}}>Recent order details</div>
-   <table><thead><tr><th>Order</th><th>Customer</th><th>Total</th><th>Status</th></tr></thead><tbody>
-    {orders.slice(0,8).map(o=><tr key={o.id}><td><a href={'#/invoice/'+o.id} target="_blank" rel="noopener" style={{color:'var(--pink)',fontWeight:700,textDecoration:'underline'}}>{orderNo(o)}</a></td><td>{o.customer_name}<br/><small>{o.phone}</small></td><td>{yen(o.total)}</td>
-     <td><span className="chip" style={{background:statusColor[o.status]}}>{o.status}</span></td></tr>)}
-   </tbody></table>
+   <div className="section-title">Recent orders</div>
+   <small style={{color:'var(--muted)'}}>Only summary information is loaded. Open an invoice to retrieve full order details.</small>
+   <div className="admin-scroll"><table><thead><tr><th>Order</th><th>Customer</th><th>Total</th><th>Status</th></tr></thead><tbody>
+    {orders.slice(0,8).map(o=><tr key={o.id}><td><a href={'#/invoice/'+o.id} target="_blank" rel="noopener" style={{color:'var(--pink)',fontWeight:700,textDecoration:'underline'}}>{orderNo(o)}</a></td><td>{o.customer_name}<br/><small>{o.phone}</small></td><td>{yen(o.total)}</td><td><span className="chip" style={{background:statusColor[o.status]}}>{o.status}</span></td></tr>)}
+    {!orders.length&&<tr><td colSpan={4}>No recent orders.</td></tr>}
+   </tbody></table></div>
+   <p className="da-muted">Product stock, sales breakdowns and detailed order information are not loaded automatically. Open Products or Orders when needed.</p>
   </>}
 
   {tab==='p'&&<>{p.id&&<div className="overlay" onClick={()=>setP(blank)}/>}<div className={'form kv'+(p.id?' edit-modal':'')} role={p.id?'dialog':undefined} style={p.id?{position:'fixed',top:'50%',left:'50%',transform:'translate(-50%,-50%)',width:'min(560px,94vw)',maxWidth:'none',maxHeight:'90vh',overflow:'auto',zIndex:41,margin:0,boxShadow:'0 20px 60px rgba(0,0,0,.35)',borderRadius:18}:undefined}><h3>{p.id?'Edit product':'Add new product'}</h3>
@@ -783,10 +777,10 @@ function Admin(){
      <button className="alt" disabled={ordersLoading} onClick={()=>loadOrders(true)}>Refresh</button>
     </div>
    </div>
-   <div className="admin-scroll"><table><thead><tr><th>Order</th><th>Customer</th><th>Items</th><th>Total</th><th>Status</th></tr></thead><tbody>{orders.map(o=><tr key={o.id}>
+   <div className="admin-scroll"><table><thead><tr><th>Order</th><th>Customer</th><th>Details</th><th>Total</th><th>Status</th></tr></thead><tbody>{orders.map(o=><tr key={o.id}>
     <td><a href={'#/invoice/'+o.id} target="_blank" rel="noopener" style={{color:'var(--pink)',fontWeight:700,textDecoration:'underline',cursor:'pointer'}}>{orderNo(o)}</a></td>
-    <td>{o.customer_name}<br/><small>{o.phone}</small><br/><small>〒{o.postal_code||'-'} {o.address}</small><br/><small>Payment: {paymentLabel(o.payment_method)}{o.cod_fee>0?` (+${yen(o.cod_fee)})`:""}</small><br/><small>Delivery: {o.delivery_date||'-'} {o.delivery_time||''}</small>{o.order_note&&<><br/><small>Note: {o.order_note}</small></>}</td>
-    <td>{(o.items||[]).map(i=>`${i.name} x${i.qty}`).join(', ')}</td><td>{yen(o.total)}</td>
+    <td>{o.customer_name}<br/><small>{o.phone}</small></td>
+    <td><a href={'#/invoice/'+o.id} target="_blank" rel="noopener">View details</a></td><td>{yen(o.total)}</td>
     <td><select style={{borderColor:statusColor[o.status]}} value={o.status} onChange={async e=>{const r=await sb.from('orders').update({status:e.target.value}).eq('id',o.id);if(r.error)alert(r.error.message);else loadOrders(true)}}>{['Pending','Confirmed','Delivered','Cancelled'].map(s=><option key={s}>{s}</option>)}</select></td></tr>)}
     {!orders.length&&!ordersLoading&&<tr><td colSpan={5}>No orders found for this date range.</td></tr>}
    </tbody></table></div>
