@@ -516,6 +516,7 @@ function OrderPreview({o,open,toggle}){return <><tr><td><a href={'#/invoice/'+o.
 function Admin(){
  const [user,setUser]=useState(null),[em,setEm]=useState(''),[pw,setPw]=useState(''),[tab,setTab]=useState('d')
  const [cats,setCats]=useState([]),[prods,setProds]=useState([]),[orders,setOrders]=useState([]),[p,setP]=useState(blank),[cn,setCn]=useState(''),[pq,setPq]=useState('')
+ const [orderRange,setOrderRange]=useState('2'),[ordersLoading,setOrdersLoading]=useState(false),[ordersHasMore,setOrdersHasMore]=useState(false)
  const [filterMain,setFilterMain]=useState(''),[filterSub,setFilterSub]=useState(''),[productsLoading,setProductsLoading]=useState(false),[productsLoaded,setProductsLoaded]=useState(false),[productsError,setProductsError]=useState('')
  const [parentId,setParentId]=useState('')
  const [subName,setSubName]=useState('')
@@ -524,7 +525,28 @@ function Admin(){
  async function toggleSnow(){const v=snowOn?'off':'on';const r=await sb.from('site_settings').upsert({key:'snow',value:v});if(r.error)return alert('Could not save: '+r.error.message+'\n\nRun add-snow-setting.sql in Supabase first.');setSnowOn(!snowOn);try{localStorage.snow_v1=v}catch{}}
  const [ecId,setEcId]=useState(null),[ecName,setEcName]=useState(''),[syncDel,setSyncDel]=useState(true)
  useEffect(()=>{sb.auth.getSession().then(r=>setUser(r.data.session?.user||null))},[])
- const load=()=>{invalidateCatalogCache();sb.from('categories').select('*').order('name').then(r=>setCats(r.data||[]));sb.from('orders').select('*').order('id',{ascending:false}).then(r=>setOrders(r.data||[]))}
+ const ORDER_PAGE_SIZE=20
+ async function loadOrders(reset=true){
+  if(ordersLoading)return
+  setOrdersLoading(true)
+  try{
+   const offset=reset?0:orders.length
+   let q=sb.from('orders')
+    .select('id,created_at,customer_name,phone,postal_code,address,payment_method,cod_fee,delivery_date,delivery_time,order_note,items,subtotal,tax,total,status')
+    .order('created_at',{ascending:false})
+   if(orderRange!=='all'){
+    const since=new Date();since.setDate(since.getDate()-Number(orderRange));
+    q=q.gte('created_at',since.toISOString())
+   }
+   const r=await q.range(offset,offset+ORDER_PAGE_SIZE-1)
+   if(r.error)throw r.error
+   const rows=r.data||[]
+   setOrders(prev=>reset?rows:[...prev,...rows])
+   setOrdersHasMore(rows.length===ORDER_PAGE_SIZE)
+  }catch(e){console.error('Could not load orders:',e);if(reset)setOrders([]);setOrdersHasMore(false)}
+  finally{setOrdersLoading(false)}
+ }
+ const load=()=>{invalidateCatalogCache();sb.from('categories').select('*').order('name').then(r=>setCats(r.data||[]));loadOrders(true)}
  async function loadProductsForCategory(main=filterMain,sub=filterSub){
   if(!main){setProds([]);setProductsLoaded(false);setProductsError('');return}
   setProductsLoading(true);setProductsError('');
@@ -538,7 +560,8 @@ function Admin(){
   }catch(e){setProductsError(e.message||'Could not load products');setProds([]);setProductsLoaded(false)}
   finally{setProductsLoading(false)}
  }
- useEffect(()=>{if(user)load()},[user])
+ useEffect(()=>{if(user){invalidateCatalogCache();sb.from('categories').select('*').order('name').then(r=>setCats(r.data||[]))}},[user])
+ useEffect(()=>{if(user)loadOrders(true)},[user,orderRange])
  useEffect(()=>{if(user&&tab==='p'&&filterMain)loadProductsForCategory(filterMain,filterSub)},[user,tab,filterMain,filterSub])
  async function login(){const {data,error}=await sb.auth.signInWithPassword({email:em,password:pw});error?alert(error.message):setUser(data.user)}
  async function save(){const {id,created_at,...row}=p;row.category_id=row.category_id||null;row.tax=TAX_RATE
@@ -752,11 +775,23 @@ function Admin(){
       <button className="del" onClick={async()=>{if(confirm('Delete category? Its items stay, uncategorised.')){const r=await sb.from('categories').delete().eq('id',c.id);if(r.error)return alert(r.error.message);load()}}}>Delete</button></>}
     </div></td></tr>)}</tbody></table></div></>}
 
-  {tab==='o'&&<table><thead><tr><th>Order</th><th>Customer</th><th>Items</th><th>Total</th><th>Status</th></tr></thead><tbody>{orders.map(o=><tr key={o.id}>
-   <td><a href={'#/invoice/'+o.id} target="_blank" rel="noopener" style={{color:'var(--pink)',fontWeight:700,textDecoration:'underline',cursor:'pointer'}}>{orderNo(o)}</a></td>
-   <td>{o.customer_name}<br/><small>{o.phone}</small><br/><small>〒{o.postal_code||'-'} {o.address}</small><br/><small>Payment: {paymentLabel(o.payment_method)}{o.cod_fee>0?` (+${yen(o.cod_fee)})`:""}</small><br/><small>Delivery: {o.delivery_date||'-'} {o.delivery_time||''}</small>{o.order_note&&<><br/><small>Note: {o.order_note}</small></>}</td>
-   <td>{o.items.map(i=>`${i.name} x${i.qty}`).join(', ')}</td><td>{yen(o.total)}</td>
-   <td><select style={{borderColor:statusColor[o.status]}} value={o.status} onChange={async e=>{await sb.from('orders').update({status:e.target.value}).eq('id',o.id);load()}}>{['Pending','Confirmed','Delivered','Cancelled'].map(s=><option key={s}>{s}</option>)}</select></td></tr>)}</tbody></table>}
+  {tab==='o'&&<>
+   <div className="row" style={{justifyContent:'space-between',gap:10,flexWrap:'wrap',marginBottom:12}}>
+    <div><b>Orders</b><br/><small style={{color:'var(--muted)'}}>Showing {orders.length} orders{orderRange==='all'?' (all dates)':` from the last ${orderRange} days`}.</small></div>
+    <div className="row" style={{gap:8,flexWrap:'wrap'}}>
+     <label style={{margin:0}}>Date range <select value={orderRange} onChange={e=>setOrderRange(e.target.value)}><option value="2">Last 2 days</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="all">All orders</option></select></label>
+     <button className="alt" disabled={ordersLoading} onClick={()=>loadOrders(true)}>Refresh</button>
+    </div>
+   </div>
+   <div className="admin-scroll"><table><thead><tr><th>Order</th><th>Customer</th><th>Items</th><th>Total</th><th>Status</th></tr></thead><tbody>{orders.map(o=><tr key={o.id}>
+    <td><a href={'#/invoice/'+o.id} target="_blank" rel="noopener" style={{color:'var(--pink)',fontWeight:700,textDecoration:'underline',cursor:'pointer'}}>{orderNo(o)}</a></td>
+    <td>{o.customer_name}<br/><small>{o.phone}</small><br/><small>〒{o.postal_code||'-'} {o.address}</small><br/><small>Payment: {paymentLabel(o.payment_method)}{o.cod_fee>0?` (+${yen(o.cod_fee)})`:""}</small><br/><small>Delivery: {o.delivery_date||'-'} {o.delivery_time||''}</small>{o.order_note&&<><br/><small>Note: {o.order_note}</small></>}</td>
+    <td>{(o.items||[]).map(i=>`${i.name} x${i.qty}`).join(', ')}</td><td>{yen(o.total)}</td>
+    <td><select style={{borderColor:statusColor[o.status]}} value={o.status} onChange={async e=>{const r=await sb.from('orders').update({status:e.target.value}).eq('id',o.id);if(r.error)alert(r.error.message);else loadOrders(true)}}>{['Pending','Confirmed','Delivered','Cancelled'].map(s=><option key={s}>{s}</option>)}</select></td></tr>)}
+    {!orders.length&&!ordersLoading&&<tr><td colSpan={5}>No orders found for this date range.</td></tr>}
+   </tbody></table></div>
+   <div style={{display:'flex',justifyContent:'center',padding:16}}>{ordersLoading?<small>Loading orders…</small>:ordersHasMore?<button className="alt" onClick={()=>loadOrders(false)}>Load more orders</button>:orders.length>0?<small style={{color:'var(--muted)'}}>No more orders in this date range.</small>:null}</div>
+  </>}
  </div>}
 
 function Invoice(){
