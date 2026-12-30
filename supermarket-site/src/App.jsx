@@ -114,43 +114,27 @@ const blankForm={payment_method:'',name:'',phone:'',address:'',delivery_date:'',
 const TIME_SLOTS=['9-12','12-14','14-16','16-18','18-20','19-21']
 const PAGE=24
 
-/* ---------- data: category-first lazy catalog ---------- */
+/* ---------- data: cached + retry ---------- */
 function useCatalog(enabled){
- const [data,setData]=useState(()=>{try{return JSON.parse(localStorage.catalog_v2)||null}catch{return null}})
- const [st,setSt]=useState({loading:true,error:''});
- const [products,setProducts]=useState([]);
- const [productLoading,setProductLoading]=useState(false);
- const cache=useRef(new Map());
+ const [data,setData]=useState(()=>{try{return JSON.parse(localStorage.catalog_v1)}catch{return null}})
+ const [st,setSt]=useState({loading:true,error:''})
  const load=useCallback(async()=>{
-  setSt(s=>({...s,loading:true,error:''}));
+  setSt(s=>({...s,loading:true,error:''}))
   try{
-   const c=await sb.from('categories').select('*').order('name');
-   if(c.error)throw c.error;
-   const active=(c.data||[]).filter(x=>x.active!==false);
-   setData({cats:active});try{localStorage.catalog_v2=JSON.stringify({cats:active})}catch{}
-   // Homepage preview only: never fetch the full product catalogue here.
-   const n=await sb.from('products').select('*').eq('new_arrival',true).order('id',{ascending:false}).limit(4);
-   if(!n.error){setProducts(n.data||[]);cache.current.set('home-new',n.data||[])}
-   setSt({loading:false,error:''});
+   const [c,p]=await Promise.all([sb.from('categories').select('*').order('name'),sb.from('products').select('*').order('name')])
+   if(c.error||p.error)throw new Error((c.error||p.error).message)
+   const d={cats:c.data||[],prods:p.data||[]}
+   setData(d);try{localStorage.catalog_v1=JSON.stringify(d)}catch{}
+   setSt({loading:false,error:''})
   }catch(e){setSt({loading:false,error:e.message||'Network problem'})}
- },[]);
- const loadProducts=useCallback(async(sel,cats)=>{
-  const key=sel==null?'all':String(sel);
-  if(cache.current.has(key)){setProducts(cache.current.get(key));return}
-  setProductLoading(true);setSt(x=>({...x,error:''}));
-  try{
-   let q=sb.from('products').select('*').order('name');
-   if(sel==='new')q=q.eq('new_arrival',true);
-   else if(sel!=null){const id=Number(sel);const c=cats.find(x=>x.id===id);const children=c&&c.parent_id==null?cats.filter(x=>String(x.parent_id)===String(id)).map(x=>x.id):[];q=children.length?q.in('category_id',[id,...children]):q.eq('category_id',id)}
-   const r=await q;if(r.error)throw r.error;
-   const rows=r.data||[];cache.current.set(key,rows);setProducts(rows);
-  }catch(e){setSt(x=>({...x,error:e.message||'Could not load products'}));setProducts([])}
-  finally{setProductLoading(false)}
- },[]);
- useEffect(()=>{if(enabled)load()},[enabled,load]);
- const allCats=data?.cats||[];
- const cats=allCats.filter(c=>c.active!==false&&(c.parent_id==null||allCats.some(a=>a.id===c.parent_id&&a.active!==false)));
- return {cats,prods:products,ready:!!data,loading:st.loading,productLoading,error:st.error,reload:load,loadProducts};
+ },[])
+ useEffect(()=>{if(enabled)load()},[enabled,load])
+ // categories switched OFF in admin are hidden together with their items
+ const allCats=data?.cats||[]
+ const cats=allCats.filter(c=>c.active!==false&&(c.parent_id==null||allCats.some(a=>a.id===c.parent_id&&a.active!==false)))
+ const ok=new Set(cats.map(c=>c.id))
+ const prods=(data?.prods||[]).filter(p=>p.category_id==null||ok.has(p.category_id))
+ return {cats,prods,ready:!!data,loading:st.loading,error:st.error,reload:load}
 }
 
 /* ---------- routing ---------- */
@@ -222,7 +206,7 @@ const inStockFirst=items=>[...items].sort((a,b)=>stockRank(a)-stockRank(b))
 function Home({cat}){
  const {cats,prods,ready,loading,error,reload}=cat
  const sorted=cats.filter(c=>c.parent_id==null).sort((a,b)=>catRank(a)-catRank(b)||a.name.localeCompare(b.name))
- const countOf=id=>'Browse'
+ const countOf=id=>prods.filter(p=>p.category_id===id||cats.some(c=>c.parent_id===id&&c.id===p.category_id)).length
  const news=inStockFirst(prods.filter(p=>p.new_arrival)).slice(0,4)
  return <>
   <section className="hero"><div className="wrap">
@@ -240,7 +224,7 @@ function Home({cat}){
    <div className="sec-head"><div><h2>Shop by category</h2><p>Find what you need in a tap.</p></div><a href="#/store">View all items →</a></div>
    {error&&!ready?<Problem error={error} retry={reload}/>:
     !ready&&loading?<div className="cat-tiles">{Array.from({length:6},(_,i)=><div key={i} className="skel" style={{height:112}}/>)}</div>:
-    <CatCarousel items={[{key:'all',name:'All items',count:'Browse',href:'#/store',icon:'🛍️'},...sorted.map(c=>({key:c.id,name:c.name,count:countOf(c.id),href:'#/store/'+c.id,image_url:c.image_url,kind:catKind(c.name),icon:catIcon(c.name)}))]}/>}
+    <CatCarousel items={[{key:'all',name:'All items',count:prods.length,href:'#/store',icon:'🛍️'},...sorted.map(c=>({key:c.id,name:c.name,count:countOf(c.id),href:'#/store/'+c.id,image_url:c.image_url,kind:catKind(c.name),icon:catIcon(c.name)}))]}/>}
   </div></section>
 
   {news.length>0&&<section className="sec alt"><div className="wrap">
@@ -281,7 +265,6 @@ function Store({cat,cart,add,chg,route}){
  const {cats,prods,ready,loading,error,reload}=cat
  const [q,setQ]=useState(''),[limit,setLimit]=useState(PAGE),[showAll,setShowAll]=useState(false)
  const sel=route.cat==='new'?'new':route.cat?Number(route.cat):null
- useEffect(()=>{if(ready)cat.loadProducts(sel,cats)},[ready,sel,cat.loadProducts])
  const sorted=cats.filter(c=>c.parent_id==null).sort((a,b)=>catRank(a)-catRank(b)||a.name.localeCompare(b.name))
  const news=prods.filter(p=>p.new_arrival)
  const ql=q.trim().toLowerCase()
@@ -317,9 +300,9 @@ function Store({cat,cart,add,chg,route}){
     {k&&!cur.image_url&&<div className={'cat-banner '+k}>{cur.name}</div>}
     {cur&&cur.image_url&&<div className="cat-photo"><img src={cur.image_url} loading="lazy" alt="" decoding="async"/><b>{cur.name}</b></div>}
     {error&&!ready?<Problem error={error} retry={reload}/>:
-     !ready||cat.productLoading?<Skeletons/>:<>
+     !ready?<Skeletons/>:<>
       {error&&<div className="err" style={{marginBottom:12}}>Showing saved items — couldn't refresh. <a href="#/store" onClick={e=>{e.preventDefault();reload()}}>Retry</a></div>}
-      {chooseChild?<><h2 style={{marginBottom:8}}>Shop {cur.name}</h2><p style={{color:'var(--muted)',marginBottom:12}}>Choose a subcategory to see products.</p><CatCarousel items={children.map(c=>({key:c.id,name:c.name,count:'Browse',href:'#/store/'+c.id,image_url:c.image_url,icon:catIcon(c.name)}))}/><button className="alt" style={{marginTop:16}} onClick={()=>setShowAll(true)}>View all {cur.name} products ({base.length})</button></>:<>
+      {chooseChild?<><h2 style={{marginBottom:8}}>Shop {cur.name}</h2><p style={{color:'var(--muted)',marginBottom:12}}>Choose a subcategory to see products.</p><CatCarousel items={children.map(c=>({key:c.id,name:c.name,count:prods.filter(p=>p.category_id===c.id).length,href:'#/store/'+c.id,image_url:c.image_url,icon:catIcon(c.name)}))}/><button className="alt" style={{marginTop:16}} onClick={()=>setShowAll(true)}>View all {cur.name} products ({base.length})</button></>:<>
       {cur&&cur.parent_id==null&&children.length>0&&<button className="alt" style={{marginBottom:12}} onClick={()=>{setShowAll(false);setQ('')}}>← Browse subcategories</button>}
       {!k&&<div className="sub">{title} <span style={{color:'var(--muted)',fontWeight:500,fontSize:13}}>({shown.length})</span></div>}
       {!shown.length?<div className="state"><h3>Nothing found</h3><p>{ql?'Try a different word.':'No items in this category yet.'}</p></div>:
