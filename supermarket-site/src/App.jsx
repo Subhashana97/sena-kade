@@ -113,28 +113,42 @@ const earliestDeliveryDate=(now=new Date())=>{const parts=new Intl.DateTimeForma
 const blankForm={payment_method:'',name:'',phone:'',address:'',delivery_date:'',delivery_time:'',postal1:'',postal2:'',note:''}
 const TIME_SLOTS=['9-12','12-14','14-16','16-18','18-20','19-21']
 const PAGE=24
-
-/* ---------- data: lightweight catalog + paginated products ---------- */
+const CACHE_PREFIX='sena_catalog_cache_v1:'+import.meta.env.VITE_SUPABASE_URL+':'
+const CACHE_TTL={categories:60*60*1000,newArrivals:15*60*1000,products:15*60*1000,search:5*60*1000}
+function cacheRead(key){
+ try{const raw=localStorage.getItem(CACHE_PREFIX+key);if(!raw)return null;const entry=JSON.parse(raw);if(!entry||Date.now()>entry.expiresAt){localStorage.removeItem(CACHE_PREFIX+key);return null}return entry.data}catch{return null}
+}
+function cacheWrite(key,data,ttl){
+ try{localStorage.setItem(CACHE_PREFIX+key,JSON.stringify({data,expiresAt:Date.now()+ttl}))}catch(e){
+  // Storage can be full or disabled. Remove expired catalog entries and continue without caching.
+  try{for(let i=localStorage.length-1;i>=0;i--){const k=localStorage.key(i);if(k?.startsWith(CACHE_PREFIX)){const x=JSON.parse(localStorage.getItem(k)||'null');if(!x||Date.now()>x.expiresAt)localStorage.removeItem(k)}}localStorage.setItem(CACHE_PREFIX+key,JSON.stringify({data,expiresAt:Date.now()+ttl}))}catch{}
+ }
+}
+function invalidateCatalogCache(){try{for(let i=localStorage.length-1;i>=0;i--){const k=localStorage.key(i);if(k?.startsWith(CACHE_PREFIX))localStorage.removeItem(k)}}catch{}}
 function useCatalog(enabled){
- const [data,setData]=useState(()=>{try{return JSON.parse(localStorage.catalog_categories_v2)}catch{return null}})
+ const [data,setData]=useState(()=>cacheRead('catalog'))
  const [st,setSt]=useState({loading:true,error:''})
- const load=useCallback(async()=>{
+ const load=useCallback(async(force=false)=>{
+  if(!force){const cached=cacheRead('catalog');if(cached){setData(cached);setSt({loading:false,error:''});return}}
   setSt(s=>({...s,loading:true,error:''}))
   try{
+   const [cachedCats,cachedNew]=[cacheRead('categories'),cacheRead('new-arrivals')]
    const [c,p]=await Promise.all([
-    sb.from('categories').select('id,name,parent_id,active,image_url').order('name'),
-    sb.from('products').select('id,name,price,discount,image_url,category_id,stock,available,new_arrival').eq('new_arrival',true).order('name').limit(4)
+    cachedCats?Promise.resolve({data:cachedCats,error:null}):sb.from('categories').select('id,name,parent_id,active,image_url').order('name'),
+    cachedNew?Promise.resolve({data:cachedNew,error:null}):sb.from('products').select('id,name,price,discount,image_url,category_id,stock,available,new_arrival').eq('new_arrival',true).order('name').limit(4)
    ])
    if(c.error||p.error)throw new Error((c.error||p.error).message)
+   if(!cachedCats)cacheWrite('categories',c.data||[],CACHE_TTL.categories)
+   if(!cachedNew)cacheWrite('new-arrivals',p.data||[],CACHE_TTL.newArrivals)
    const d={cats:c.data||[],prods:p.data||[]}
-   setData(d);try{localStorage.catalog_categories_v2=JSON.stringify(d)}catch{}
+   setData(d);cacheWrite('catalog',d,CACHE_TTL.products)
    setSt({loading:false,error:''})
   }catch(e){setSt({loading:false,error:e.message||'Network problem'})}
  },[])
  useEffect(()=>{if(enabled)load()},[enabled,load])
  const allCats=data?.cats||[]
  const cats=allCats.filter(c=>c.active!==false&&(c.parent_id==null||allCats.some(a=>a.id===c.parent_id&&a.active!==false)))
- return {cats,prods:data?.prods||[],ready:!!data,loading:st.loading,error:st.error,reload:load}
+ return {cats,prods:data?.prods||[],ready:!!data,loading:st.loading,error:st.error,reload:()=>load(true)}
 }
 
 /* ---------- routing ---------- */
@@ -273,6 +287,10 @@ function Store({cat,cart,add,chg,route}){
  const inCart=id=>(cart.find(i=>i.id===id)||{}).qty||0
  const fetchPage=useCallback(async(nextPage,replace=true)=>{
   if(!ready)return
+  const filterKey=sel==='new'?'new':(sel==null?'all':String(sel))
+  const cacheKey=(ql?'search:':'products:')+filterKey+':'+(ql.toLowerCase()||'')+':'+nextPage
+  const cached=cacheRead(cacheKey)
+  if(cached){setItems(old=>replace?cached.rows:[...old,...cached.rows]);setPage(nextPage);setMore(cached.more);setFetchError('');return}
   setFetching(true);setFetchError('')
   try{
    let query=sb.from('products').select('id,name,price,discount,image_url,category_id,stock,available,new_arrival').order('name').range(nextPage*PAGE,nextPage*PAGE+PAGE-1)
@@ -283,7 +301,9 @@ function Store({cat,cart,add,chg,route}){
    }
    if(ql)query=query.ilike('name','%'+ql.replace(/[,%]/g,'')+'%')
    const r=await query;if(r.error)throw r.error
-   const rows=r.data||[];setItems(old=>replace?rows:[...old,...rows]);setPage(nextPage);setMore(rows.length===PAGE)
+   const rows=r.data||[],hasMore=rows.length===PAGE
+   cacheWrite(cacheKey,{rows,more:hasMore},ql?CACHE_TTL.search:CACHE_TTL.products)
+   setItems(old=>replace?rows:[...old,...rows]);setPage(nextPage);setMore(hasMore)
   }catch(e){setFetchError(e.message||'Could not load products')}
   finally{setFetching(false)}
  },[ready,sel,cur?.parent_id,children.map(c=>c.id).join(','),ql])
@@ -504,7 +524,7 @@ function Admin(){
  async function toggleSnow(){const v=snowOn?'off':'on';const r=await sb.from('site_settings').upsert({key:'snow',value:v});if(r.error)return alert('Could not save: '+r.error.message+'\n\nRun add-snow-setting.sql in Supabase first.');setSnowOn(!snowOn);try{localStorage.snow_v1=v}catch{}}
  const [ecId,setEcId]=useState(null),[ecName,setEcName]=useState(''),[syncDel,setSyncDel]=useState(true)
  useEffect(()=>{sb.auth.getSession().then(r=>setUser(r.data.session?.user||null))},[])
- const load=()=>{sb.from('categories').select('*').order('name').then(r=>setCats(r.data||[]));sb.from('orders').select('*').order('id',{ascending:false}).then(r=>setOrders(r.data||[]))}
+ const load=()=>{invalidateCatalogCache();sb.from('categories').select('*').order('name').then(r=>setCats(r.data||[]));sb.from('orders').select('*').order('id',{ascending:false}).then(r=>setOrders(r.data||[]))}
  async function loadProductsForCategory(main=filterMain,sub=filterSub){
   if(!main){setProds([]);setProductsLoaded(false);setProductsError('');return}
   setProductsLoading(true);setProductsError('');
@@ -524,7 +544,7 @@ function Admin(){
  async function save(){const {id,created_at,...row}=p;row.category_id=row.category_id||null;row.tax=TAX_RATE
   const r=id?await sb.from('products').update(row).eq('id',id):await sb.from('products').insert(row)
   if(r.error)return alert(r.error.message);setP(blank);load();if(filterMain)loadProductsForCategory()}
- async function quick(x,field,value){const r=await sb.from('products').update({[field]:value}).eq('id',x.id);if(r.error)return alert(r.error.message);if(filterMain)loadProductsForCategory()}
+ async function quick(x,field,value){const r=await sb.from('products').update({[field]:value}).eq('id',x.id);if(r.error)return alert(r.error.message);invalidateCatalogCache();if(filterMain)loadProductsForCategory()}
  async function exportExcel(){
   const XLSX=await lazyXLSX()
   const all=await sb.from('products').select('*').order('id',{ascending:false});if(all.error)return alert(all.error.message)
@@ -709,7 +729,7 @@ function Admin(){
     <td><div className="actions">
      <button className="ghost alt" disabled={imageBusy} onClick={()=>setP(x)}>Edit</button>
      <button className="ghost alt" onClick={()=>quick(x,'available',!x.available)}>{x.available?'Mark unavailable':'Mark available'}</button>
-     <button className="del" onClick={async()=>{if(confirm('Delete this product?')){const r=await sb.from('products').delete().eq('id',x.id);if(r.error)alert(r.error.message);else loadProductsForCategory()}}}>Delete</button>
+     <button className="del" onClick={async()=>{if(confirm('Delete this product?')){const r=await sb.from('products').delete().eq('id',x.id);if(r.error)alert(r.error.message);else{invalidateCatalogCache();loadProductsForCategory()}}}}>Delete</button>
     </div></td></tr>)}{!pshown.length&&<tr><td colSpan={7}>No products in this category.</td></tr>}</tbody></table>}{!productsLoaded&&!productsLoading&&<div className="kv">Choose a main category or Uncategorized to load products. All products are not loaded automatically.</div>}</>}
 
   {tab==='c'&&<>
