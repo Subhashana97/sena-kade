@@ -121,7 +121,7 @@ function useCatalog(enabled){
  const load=useCallback(async()=>{
   setSt(s=>({...s,loading:true,error:''}))
   try{
-   const [c,p]=await Promise.all([sb.from('categories').select('*').order('name'),sb.from('products').select('*').order('name')])
+   const [c,p]=await Promise.all([sb.from('categories').select('*').order('name'),sb.from('products').select('id,name,price,discount,image_url,category_id,stock,available,new_arrival').order('name')])
    if(c.error||p.error)throw new Error((c.error||p.error).message)
    const d={cats:c.data||[],prods:p.data||[]}
    setData(d);try{localStorage.catalog_v1=JSON.stringify(d)}catch{}
@@ -494,7 +494,7 @@ function OrderPreview({o,open,toggle}){return <><tr><td><a href={'#/invoice/'+o.
 function Admin(){
  const [user,setUser]=useState(null),[em,setEm]=useState(''),[pw,setPw]=useState(''),[tab,setTab]=useState('d')
  const [cats,setCats]=useState([]),[prods,setProds]=useState([]),[orders,setOrders]=useState([]),[p,setP]=useState(blank),[cn,setCn]=useState(''),[pq,setPq]=useState('')
- const [filterMain,setFilterMain]=useState(''),[filterSub,setFilterSub]=useState('')
+ const [filterMain,setFilterMain]=useState(''),[filterSub,setFilterSub]=useState(''),[productsLoading,setProductsLoading]=useState(false),[productsLoaded,setProductsLoaded]=useState(false),[productsError,setProductsError]=useState('')
  const [parentId,setParentId]=useState('')
  const [subName,setSubName]=useState('')
  const [snowOn,setSnowOn]=useState(false)
@@ -502,16 +502,31 @@ function Admin(){
  async function toggleSnow(){const v=snowOn?'off':'on';const r=await sb.from('site_settings').upsert({key:'snow',value:v});if(r.error)return alert('Could not save: '+r.error.message+'\n\nRun add-snow-setting.sql in Supabase first.');setSnowOn(!snowOn);try{localStorage.snow_v1=v}catch{}}
  const [ecId,setEcId]=useState(null),[ecName,setEcName]=useState(''),[syncDel,setSyncDel]=useState(true)
  useEffect(()=>{sb.auth.getSession().then(r=>setUser(r.data.session?.user||null))},[])
- const load=()=>{sb.from('categories').select('*').order('name').then(r=>setCats(r.data||[]));sb.from('products').select('*').order('id',{ascending:false}).then(r=>setProds(r.data||[]));sb.from('orders').select('*').order('id',{ascending:false}).then(r=>setOrders(r.data||[]))}
+ const load=()=>{sb.from('categories').select('*').order('name').then(r=>setCats(r.data||[]));sb.from('orders').select('*').order('id',{ascending:false}).then(r=>setOrders(r.data||[]))}
+ async function loadProductsForCategory(main=filterMain,sub=filterSub){
+  if(!main){setProds([]);setProductsLoaded(false);setProductsError('');return}
+  setProductsLoading(true);setProductsError('');
+  try{
+   let q=sb.from('products').select('*').order('id',{ascending:false});
+   if(main==='uncategorized')q=q.is('category_id',null);
+   else if(sub==='main-only')q=q.eq('category_id',Number(main));
+   else if(sub)q=q.eq('category_id',Number(sub));
+   else {const childIds=cats.filter(c=>String(c.parent_id)===String(main)).map(c=>c.id);q=q.in('category_id',[Number(main),...childIds]);}
+   const r=await q;if(r.error)throw r.error;setProds(r.data||[]);setProductsLoaded(true);
+  }catch(e){setProductsError(e.message||'Could not load products');setProds([]);setProductsLoaded(false)}
+  finally{setProductsLoading(false)}
+ }
  useEffect(()=>{if(user)load()},[user])
+ useEffect(()=>{if(user&&tab==='p'&&filterMain)loadProductsForCategory(filterMain,filterSub)},[user,tab,filterMain,filterSub])
  async function login(){const {data,error}=await sb.auth.signInWithPassword({email:em,password:pw});error?alert(error.message):setUser(data.user)}
  async function save(){const {id,created_at,...row}=p;row.category_id=row.category_id||null;row.tax=TAX_RATE
   const r=id?await sb.from('products').update(row).eq('id',id):await sb.from('products').insert(row)
-  if(r.error)return alert(r.error.message);setP(blank);load()}
- async function quick(x,field,value){await sb.from('products').update({[field]:value}).eq('id',x.id);load()}
+  if(r.error)return alert(r.error.message);setP(blank);load();if(filterMain)loadProductsForCategory()}
+ async function quick(x,field,value){const r=await sb.from('products').update({[field]:value}).eq('id',x.id);if(r.error)return alert(r.error.message);if(filterMain)loadProductsForCategory()}
  async function exportExcel(){
   const XLSX=await lazyXLSX()
-  const rows=prods.map(x=>{const c=cats.find(c=>c.id===x.category_id);return ({
+  const all=await sb.from('products').select('*').order('id',{ascending:false});if(all.error)return alert(all.error.message)
+  const rows=all.data.map(x=>{const c=cats.find(c=>c.id===x.category_id);return ({
    'Product ID':x.product_code||'',
    'Item Name':x.name,
    'Price (JPY)':x.price,
@@ -670,10 +685,10 @@ function Admin(){
 
    <div className="row" style={{marginBottom:10,gap:8,flexWrap:'wrap',justifyContent:'flex-start'}}>
     <input placeholder="Search products..." value={pq} onChange={e=>setPq(e.target.value)} style={{width:'100%',maxWidth:320}}/>
-    <select aria-label="Filter by main category" value={filterMain} onChange={e=>{setFilterMain(e.target.value);setFilterSub('')}} style={{maxWidth:'100%'}}><option value="">All categories</option>{cats.filter(c=>c.parent_id==null).map(c=><option key={c.id} value={String(c.id)}>{c.name}</option>)}<option value="uncategorized">Uncategorized</option></select>
+    <select aria-label="Filter by main category" value={filterMain} onChange={e=>{setFilterMain(e.target.value);setFilterSub('');setProds([]);setProductsLoaded(false)}} style={{maxWidth:'100%'}}><option value="">Select category</option>{cats.filter(c=>c.parent_id==null).map(c=><option key={c.id} value={String(c.id)}>{c.name}</option>)}<option value="uncategorized">Uncategorized</option></select>
     {filterMain&&filterMain!=='uncategorized'&&filterChildren.length>0&&<select aria-label="Filter by subcategory" value={filterSub} onChange={e=>setFilterSub(e.target.value)} style={{maxWidth:'100%'}}><option value="">All subcategories</option><option value="main-only">Main category only</option>{filterChildren.map(c=><option key={c.id} value={String(c.id)}>{c.name}</option>)}</select>}
-    <button className="alt" onClick={()=>{setFilterMain('');setFilterSub('');setPq('')}}>Clear filters</button>
-    <small aria-live="polite">Showing {pshown.length} of {prods.length} products</small>
+    <button className="alt" onClick={()=>{setFilterMain('');setFilterSub('');setPq('');setProds([]);setProductsLoaded(false)}}>Clear filters</button>
+    <small aria-live="polite">{productsLoading?'Loading selected category…':productsError?'Error: '+productsError:productsLoaded?`Showing ${pshown.length} products in selected category`:'Select a category to load its products.'}</small>
     <button className="alt" onClick={exportExcel}>Export all to Excel</button>
     <label className="alt" style={{display:'inline-flex',alignItems:'center',padding:'8px 14px',borderRadius:8,cursor:'pointer',margin:0}}>
      Import from Excel
@@ -684,7 +699,7 @@ function Admin(){
     </label>
    </div>
    <small style={{display:'block',marginBottom:10,color:'var(--muted)'}}>Excel rules: a row with a Product ID updates that product. A row with an empty Product ID is added as a new product (add its photo afterwards with Edit). A product whose row you removed from the file is deleted when the box above is ticked.</small>
-   <table><thead><tr><th>Product ID</th><th>Item</th><th>Price</th><th>Discount</th><th>Stock</th><th>Status</th><th>Actions</th></tr></thead><tbody>{pshown.map(x=><tr key={x.id}>
+   {productsLoaded&&<table><thead><tr><th>Product ID</th><th>Item</th><th>Price</th><th>Discount</th><th>Stock</th><th>Status</th><th>Actions</th></tr></thead><tbody>{pshown.map(x=><tr key={x.id}>
     <td style={{fontWeight:700,color:'var(--pink)',whiteSpace:'nowrap'}}>{x.product_code||'-'}</td>
     <td>{x.name}{x.new_arrival&&<span className="chip" style={{background:'var(--green)',marginLeft:6}}>NEW</span>}</td>
     <td>{yen(x.price)}</td><td>{x.discount?yen(x.discount):'-'}</td><td style={{color:x.stock<=3?'var(--red)':'inherit'}}>{x.stock}</td>
@@ -692,8 +707,8 @@ function Admin(){
     <td><div className="actions">
      <button className="ghost alt" disabled={imageBusy} onClick={()=>setP(x)}>Edit</button>
      <button className="ghost alt" onClick={()=>quick(x,'available',!x.available)}>{x.available?'Mark unavailable':'Mark available'}</button>
-     <button className="del" onClick={async()=>{if(confirm('Delete this product?')){await sb.from('products').delete().eq('id',x.id);load()}}}>Delete</button>
-    </div></td></tr>)}{!pshown.length&&<tr><td colSpan={7}>No products match your filters.</td></tr>}</tbody></table></>}
+     <button className="del" onClick={async()=>{if(confirm('Delete this product?')){const r=await sb.from('products').delete().eq('id',x.id);if(r.error)alert(r.error.message);else loadProductsForCategory()}}}>Delete</button>
+    </div></td></tr>)}{!pshown.length&&<tr><td colSpan={7}>No products in this category.</td></tr>}</tbody></table>}{!productsLoaded&&!productsLoading&&<div className="kv">Choose a main category or Uncategorized to load products. All products are not loaded automatically.</div>}</>}
 
   {tab==='c'&&<>
    <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,280px),1fr))',gap:16,marginBottom:16}}>
