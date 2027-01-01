@@ -120,7 +120,7 @@ const blankForm={payment_method:'',name:'',phone:'',address:'',delivery_date:'',
 const parseBlockedDeliveryDates=value=>{try{const parsed=typeof value==='string'?JSON.parse(value||'[]'):value;return Array.isArray(parsed)?parsed.map(x=>typeof x==='string'?x:(x?.date||x?.delivery_date||'')).filter(x=>/^\d{4}-\d{2}-\d{2}$/.test(x)):[]}catch{return []}}
 const TIME_SLOTS=['9-12','12-14','14-16','16-18','18-20','19-21']
 const PAGE=24
-const CACHE_PREFIX='sena_catalog_cache_v1:'+import.meta.env.VITE_SUPABASE_URL+':'
+const CACHE_PREFIX='sena_catalog_cache_v2:'+import.meta.env.VITE_SUPABASE_URL+':'
 const CACHE_TTL={categories:60*60*1000,newArrivals:15*60*1000,products:15*60*1000,search:5*60*1000}
 function cacheRead(key){
  try{const raw=localStorage.getItem(CACHE_PREFIX+key);if(!raw)return null;const entry=JSON.parse(raw);if(!entry||Date.now()>entry.expiresAt){localStorage.removeItem(CACHE_PREFIX+key);return null}return entry.data}catch{return null}
@@ -300,7 +300,7 @@ function Store({cat,cart,add,chg,route}){
   if(cached){setItems(old=>replace?cached.rows:[...old,...cached.rows]);setPage(nextPage);setMore(cached.more);setFetchError('');return}
   setFetching(true);setFetchError('')
   try{
-   let query=sb.from('products').select('id,name,price,discount,image_url,category_id,stock,available,new_arrival').order('name').range(nextPage*PAGE,nextPage*PAGE+PAGE-1)
+   let query=sb.from('products').select('id,name,price,discount,image_url,category_id,stock,available,new_arrival').order('available',{ascending:false}).order('stock',{ascending:false}).order('name').range(nextPage*PAGE,nextPage*PAGE+PAGE-1)
    if(sel==='new')query=query.eq('new_arrival',true)
    else if(typeof sel==='number'){
     if(cur?.parent_id!=null)query=query.eq('category_id',sel)
