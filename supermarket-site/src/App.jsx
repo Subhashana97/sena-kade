@@ -371,7 +371,8 @@ function Contact(){
 
 /* ---------- Basket drawer ---------- */
 function Basket({cart,setCart,chg,onClose}){
- const [f,setF]=useState(blankForm),[busy,setBusy]=useState(false),[err,setErr]=useState(''),[done,setDone]=useState(null)
+ const [f,setF]=useState(blankForm),[busy,setBusy]=useState(false),[err,setErr]=useState(''),[done,setDone]=useState(null),[blockedDates,setBlockedDates]=useState([])
+ useEffect(()=>{let active=true;sb.from('site_settings').select('value').eq('key','blocked_delivery_dates').maybeSingle().then(r=>{if(!active||r.error)return;try{const v=JSON.parse(r.data?.value||'[]');setBlockedDates(Array.isArray(v)?v:[])}catch{setBlockedDates([])}});return()=>{active=false}},[])
  const base=calc(cart),fee=f.payment_method==='COD'?390:0,t={...base,total:(Math.round(base.total*100)+fee*100)/100},set=k=>e=>setF(x=>({...x,[k]:e.target.value}))
  useEffect(()=>{const k=e=>e.key==='Escape'&&onClose();addEventListener('keydown',k);document.body.style.overflow='hidden';return()=>{removeEventListener('keydown',k);document.body.style.overflow=''}},[onClose])
  async function confirm(){
@@ -382,6 +383,7 @@ function Basket({cart,setCart,chg,onClose}){
   if(!f.address.trim())return setErr('Please enter your delivery address')
   if(!f.delivery_date)return setErr('Please choose a delivery date')
   if(f.delivery_date<earliestDeliveryDate())return setErr('Delivery is available from '+earliestDeliveryDate())
+  if(blockedDates.includes(f.delivery_date))return setErr('Delivery is not available on the selected date. Please choose another date.')
   if(!f.delivery_time)return setErr('Please choose a delivery time slot')
   // iOS Safari: open the window synchronously inside the click, BEFORE any await
   const wa=window.open('','_blank')
@@ -425,7 +427,7 @@ function Basket({cart,setCart,chg,onClose}){
        </div></div>
       <textarea placeholder="Delivery address" rows={2} value={f.address} onChange={set('address')}/>
       <div><small style={{fontWeight:600,color:'var(--g-dark)'}}>Delivery date</small>
-       <input type="date" min={earliestDeliveryDate()} value={f.delivery_date} onChange={set('delivery_date')}/></div>
+       <input type="date" min={earliestDeliveryDate()} value={f.delivery_date} onChange={e=>{if(blockedDates.includes(e.target.value)){setErr('Delivery is not available on this date. Please choose another date.');return}set('delivery_date')(e)}}/><small style={{color:'var(--muted)'}}>Dates unavailable for delivery cannot be selected.</small></div>
       <div><small style={{fontWeight:600,color:'var(--g-dark)'}}>Delivery time slot</small>
        <select value={f.delivery_time} onChange={set('delivery_time')}><option value="">Select a time slot</option>{TIME_SLOTS.map(s=><option key={s} value={s}>{s}</option>)}</select></div>
       <div><label htmlFor="payment-method"><b>Payment method (required)</b></label><select id="payment-method" required value={f.payment_method} onChange={set('payment_method')}><option value="">Select payment method</option><option value="COD">Cash on Delivery (COD) + ¥390</option><option value="BANK_TRANSFER">Bank Transfer</option></select></div>
@@ -527,7 +529,9 @@ function Admin(){
  const [parentId,setParentId]=useState('')
  const [subName,setSubName]=useState('')
  const [snowOn,setSnowOn]=useState(false)
- useEffect(()=>{if(user)sb.from('site_settings').select('value').eq('key','snow').maybeSingle().then(r=>setSnowOn(r.data?.value==='on'))},[user])
+ const [blockedDates,setBlockedDates]=useState([]),[newBlockedDate,setNewBlockedDate]=useState(''),[blockedBusy,setBlockedBusy]=useState(false),[blockedNote,setBlockedNote]=useState('')
+ useEffect(()=>{if(user){sb.from('site_settings').select('value').eq('key','snow').maybeSingle().then(r=>setSnowOn(r.data?.value==='on'));sb.from('site_settings').select('value').eq('key','blocked_delivery_dates').maybeSingle().then(r=>{try{const v=JSON.parse(r.data?.value||'[]');setBlockedDates(Array.isArray(v)?v:[])}catch{setBlockedDates([])}})}},[user])
+ async function saveBlockedDates(next){setBlockedBusy(true);setBlockedNote('');try{const r=await sb.from('site_settings').upsert({key:'blocked_delivery_dates',value:JSON.stringify(next)});if(r.error)throw r.error;setBlockedDates(next);setBlockedNote('Unavailable delivery dates saved successfully.')}catch(e){setBlockedNote('Could not save: '+e.message)}finally{setBlockedBusy(false)}}
  async function toggleSnow(){const v=snowOn?'off':'on';const r=await sb.from('site_settings').upsert({key:'snow',value:v});if(r.error)return alert('Could not save: '+r.error.message+'\n\nRun add-snow-setting.sql in Supabase first.');setSnowOn(!snowOn);try{localStorage.snow_v1=v}catch{}}
  const [ecId,setEcId]=useState(null),[ecName,setEcName]=useState(''),[syncDel,setSyncDel]=useState(true)
  useEffect(()=>{sb.auth.getSession().then(r=>setUser(r.data.session?.user||null))},[])
@@ -689,10 +693,22 @@ function Admin(){
  })
 
  return <div style={{padding:16,maxWidth:1200,margin:'0 auto'}}>
-  <div className="tabs"><a className="btn light" style={{padding:'9px 16px'}} href="#/">← Website</a>{[['d','Dashboard'],['p','Products'],['c','Categories'],['o','Orders'],['i','Image Optimization']].map(([k,l])=><button key={k} className={tab===k?'':'alt'} onClick={()=>setTab(k)}>{l}</button>)}
+  <div className="tabs"><a className="btn light" style={{padding:'9px 16px'}} href="#/">← Website</a>{[['d','Dashboard'],['p','Products'],['c','Categories'],['o','Orders'],['x','Delivery Dates'],['i','Image Optimization']].map(([k,l])=><button key={k} className={tab===k?'':'alt'} onClick={()=>setTab(k)}>{l}</button>)}
    <button className="alt" onClick={()=>{sb.auth.signOut();setUser(null)}}>Sign out</button></div>
 
   {tab==='i'&&<ImageOptimization cats={cats} load={load}/>}
+  {tab==='x'&&<section className="kv">
+   <h2>Unavailable delivery dates</h2>
+   <p>Choose dates when customers must not be able to place delivery orders. These dates will be blocked in the customer checkout.</p>
+   <div className="row" style={{justifyContent:'flex-start',gap:8,flexWrap:'wrap'}}>
+    <input type="date" min={earliestDeliveryDate()} value={newBlockedDate} onChange={e=>setNewBlockedDate(e.target.value)} style={{maxWidth:220}}/>
+    <button disabled={!newBlockedDate||blockedDates.includes(newBlockedDate)||blockedBusy} onClick={()=>{saveBlockedDates([...blockedDates,newBlockedDate].sort());setNewBlockedDate('')}}>Block date</button>
+   </div>
+   <p aria-live="polite">{blockedNote}</p>
+   <h3>Blocked dates ({blockedDates.length})</h3>
+   {!blockedDates.length?<p>No delivery dates are currently blocked.</p>:<div className="admin-scroll"><table><thead><tr><th>Date</th><th>Action</th></tr></thead><tbody>{blockedDates.slice().sort().map(d=><tr key={d}><td>{d}</td><td><button className="del" disabled={blockedBusy} onClick={()=>{if(confirm('Allow customers to select '+d+' again?'))saveBlockedDates(blockedDates.filter(x=>x!==d))}}>Unblock</button></td></tr>)}</tbody></table></div>}
+  </section>}
+
   {tab==='d'&&<>
    <div className="kv" style={{display:'flex',alignItems:'center',justifyContent:'space-between',gap:12,flexWrap:'wrap'}}><div><b>Snow effect</b><br/><small>Customer website display setting</small></div><button className={snowOn?'':'alt'} onClick={toggleSnow}>{snowOn?'ON – tap to turn off':'OFF – tap to turn on'}</button></div>
    <div className="stat-grid">
