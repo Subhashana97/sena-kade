@@ -838,7 +838,7 @@ function Invoice(){
   <div style={{display:'flex',justifyContent:'space-between',alignItems:'flex-start',borderBottom:'3px solid #1d3d10',paddingBottom:18,marginBottom:24}}>
    <div><img src={logo} alt="Sena Kade" width="56" style={{borderRadius:'50%'}}/>
     <h2 style={{margin:'8px 0 0',color:'#1d3d10'}}>Sena Kade</h2>
-    <small style={{color:'#666'}}>Shizuoka, Japan</small></div>
+    <small style={{color:'#666',display:'block',lineHeight:1.6,marginTop:4}}>Shizuoka ken,<br/>Shizuoka shi,<br/>Aoi ku,<br/>Senagawa,<br/>1chome 32-30</small></div>
    <div style={{textAlign:'right'}}>
     <h1 style={{margin:0,letterSpacing:2,color:'#1d3d10'}}>INVOICE</h1>
     <div style={{marginTop:6,fontSize:14}}><b>Invoice No:</b> {no}</div>
